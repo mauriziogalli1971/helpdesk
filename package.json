@@ -1,0 +1,32 @@
+{
+  "name": "ai-ticket-system",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "npm run build -w @ticket/shared && concurrently -n shared,api,web -c gray,blue,magenta \"npm run dev -w @ticket/shared\" \"npm run dev -w @ticket/api\" \"npm run dev -w @ticket/web\"",
+    "build": "npm run build -w @ticket/shared && npm run build -w @ticket/api && npm run build -w @ticket/web",
+    "typecheck": "npm run build -w @ticket/shared && npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "concurrently": "^10.0.7",
+    "eslint": "^10.14.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.7",
+    "globals": "^17.14.0",
+    "prettier": "^3.9.10",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.72.1"
+  }
+}
