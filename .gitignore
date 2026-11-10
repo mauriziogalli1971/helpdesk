@@ -9,3 +9,6 @@ coverage
 
 # IDE
 .idea/
+
+# Prisma generated client
+apps/api/src/generated/

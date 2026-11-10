@@ -24,14 +24,14 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 ## Phase 2 — Database & Docker
 
 - [ ] 2.1 `docker-compose.yml` with `pgvector/pgvector` Postgres
-- [ ] 2.2 Initialize Prisma in `apps/api`, connect to the local DB
+- [x] 2.2 Initialize Prisma in `apps/api`, connect to the local DB
 - [ ] 2.3 Define enums: `Role`, `Category`, `Status`, `Priority`
 - [ ] 2.4 Define `User` and `AgentCategory` models
 - [ ] 2.5 Define `Session` model
 - [ ] 2.6 Define `Ticket` and `Message` models
 - [ ] 2.7 Define `Draft`, `RoundRobinState`, `KbChunk` (`Unsupported("vector(1024)")`) models
 - [ ] 2.8 Migration enabling the `vector` extension + HNSW index on `KbChunk.embedding`
-- [ ] 2.9 Prisma client singleton module
+- [x] 2.9 Prisma client singleton module
 - [ ] 2.10 Mirror enums and core types as Zod schemas in `packages/shared`
 
 **Checkpoint:** `docker compose up -d db && npx prisma migrate dev` creates the full schema.

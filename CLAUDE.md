@@ -22,6 +22,13 @@ Before adding a dependency, check its latest version and peer/engine requirement
 
 - Node **22.14** locally → React Router pinned to **7.x** (v8 needs Node ≥ 22.22).
 - TypeScript pinned to **~6.0** (typescript-eslint supports < 6.1).
+- Prisma pinned to **7.10.x** (npm `latest` is an 8.0 RC). Prisma 7: `prisma.config.ts` holds the DB URL, `prisma-client` generator outputs to `apps/api/src/generated/prisma` (gitignored), `PrismaPg` driver adapter required.
+
+## Database
+
+- Local PostgreSQL 18 (EnterpriseDB installer, `/Library/PostgreSQL/18`), database `helpdesk`; connection in `apps/api/.env` (`DATABASE_URL`).
+- pgvector is **not** installed locally yet — needed before task 2.8.
+- Prisma scripts (in `apps/api`): `db:generate`, `db:migrate`, `db:deploy`, `db:studio`.
 
 ## Repo layout
 
