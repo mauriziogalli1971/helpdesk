@@ -14,7 +14,7 @@ Always fetch current docs with the **Context7 MCP** before writing or changing c
 3. `query-docs` — one concept per query; make several calls for several topics.
 4. Follow the fetched docs; if they conflict with existing code, fix the code or flag it.
 
-Applies to: React, React Router, Vite, Tailwind CSS, Express, express-session, Prisma, pgvector, pg-boss, Zod, TanStack Query/Table, React Hook Form, Claude API, Voyage AI, Postmark, Google Docs API, Vitest, Playwright, Docker.
+Applies to: React, React Router, Vite, Tailwind CSS, Express, Better Auth, Prisma, pgvector, pg-boss, Zod, TanStack Query/Table, React Hook Form, Claude API, Voyage AI, Postmark, Google Docs API, Vitest, Playwright, Docker.
 
 Before adding a dependency, check its latest version and peer/engine requirements with `npm view <pkg> version peerDependencies engines`.
 
@@ -46,4 +46,4 @@ Run typecheck and lint after changes.
 - ESM everywhere; API imports use `.js` extensions (NodeNext).
 - API errors: throw `HttpError` or let Zod errors bubble — the central error handler formats them. Express 5 forwards async errors automatically.
 - Validate env vars in `apps/api/src/env.ts`; add new ones to `.env.example`.
-- Auth uses database sessions (no JWTs).
+- Auth: Better Auth (`apps/api/src/auth.ts`) with database sessions (no JWTs). Protect routes with `requireAuth`; after changing auth config/plugins, regenerate schema with `npx auth@latest generate --config src/auth.ts --output prisma/schema.prisma` then `db:migrate`.

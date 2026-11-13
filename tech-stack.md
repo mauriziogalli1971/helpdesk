@@ -16,13 +16,13 @@
 
 ## Authentication — Database Sessions
 
-- `express-session` with a **PostgreSQL-backed session store** (`Session` table managed by Prisma)
-- Session ID in an `httpOnly`, `secure`, `sameSite=lax` cookie; session data lives only in the database
-- Session regenerated on login, destroyed on logout (row deleted)
+- **Better Auth** (email/password) with the Prisma adapter; `user`, `session`, `account`, `verification` tables managed by Prisma
+- Session token in an `httpOnly`, `sameSite=lax` cookie (`secure` in prod); session data lives only in the database (no cookie cache, no secondary storage)
+- Session created on sign-in, row deleted on sign-out
 - Expired sessions pruned by a scheduled job
 - Deactivating/deleting a user deletes their sessions → immediate logout
-- Passwords hashed with `argon2`
-- CSRF mitigated via `sameSite` cookies + Origin header check on mutating requests
+- Passwords hashed by Better Auth (scrypt)
+- CSRF mitigated via `sameSite` cookies + Better Auth's Origin check (`trustedOrigins`); Origin check on our own mutating routes
 - No JWTs
 
 ## Database

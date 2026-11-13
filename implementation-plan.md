@@ -38,19 +38,19 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 
 ## Phase 3 — Authentication (Database Sessions)
 
-- [ ] 3.1 Password hashing helpers with `argon2`
-- [ ] 3.2 Prisma-backed session store for `express-session`
-- [ ] 3.3 Configure `express-session` (httpOnly, secure in prod, `sameSite=lax`, rolling expiry)
-- [ ] 3.4 `POST /api/auth/login` (validate, verify password, check active, regenerate session)
-- [ ] 3.5 `POST /api/auth/logout` (destroy session, clear cookie)
-- [ ] 3.6 `GET /api/auth/me`
-- [ ] 3.7 Middleware: `requireAuth` (also rejects inactive users), `requireRole`
-- [ ] 3.8 Origin-check middleware for mutating requests (CSRF), `helmet`
-- [ ] 3.9 Rate-limit the login endpoint
+- [x] 3.1 Install Better Auth; env vars (`BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `WEB_ORIGIN`)
+- [x] 3.2 `auth.ts`: Prisma adapter, email/password, database sessions
+- [x] 3.3 Generate Better Auth Prisma schema + migration
+- [x] 3.4 Mount handler at `/api/auth/*` (sign-in/email, sign-out, get-session, sign-up/email)
+- [x] 3.5 `requireAuth` middleware (session in `res.locals.auth`)
+- [ ] 3.6 Disable public sign-up once admin user creation exists
+- [ ] 3.7 Add `role`/`active` user fields; `requireAuth` rejects inactive users; `requireRole`
+- [ ] 3.8 Origin-check middleware for non-auth mutating requests (CSRF), `helmet`
+- [ ] 3.9 Verify/tune Better Auth rate limiting on sign-in
 - [ ] 3.10 Seed script: create initial admin from env vars (idempotent)
 - [ ] 3.11 Frontend: API client (`fetch` wrapper with credentials) + TanStack Query setup
 - [ ] 3.12 Frontend: login page (React Hook Form + Zod)
-- [ ] 3.13 Frontend: auth context via `/me`, protected routes, logout button
+- [ ] 3.13 Frontend: auth context via Better Auth React client (`useSession`), protected routes, logout button
 - [ ] 3.14 Tests: login/logout/me, inactive user rejected, role guard
 
 **Checkpoint:** seeded admin can log in, refresh keeps the session, logout ends it.
