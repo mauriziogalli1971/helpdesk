@@ -5,8 +5,12 @@ import { Navigate, useNavigate } from 'react-router';
 import { loginSchema, type LoginInput } from '@ticket/shared';
 import { signIn, useSession } from '../lib/auth-client';
 
-const inputClass =
-  'w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900';
+const inputClass = (hasError: boolean) =>
+  `w-full rounded-md border px-3 py-2 text-sm focus:outline-none focus:ring-1 ${
+    hasError
+      ? 'border-red-500 focus:border-red-500 focus:ring-red-500'
+      : 'border-slate-300 focus:border-slate-900 focus:ring-slate-900'
+  }`;
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -60,7 +64,7 @@ export function LoginPage() {
             type="email"
             autoComplete="email"
             aria-invalid={!!errors.email}
-            className={inputClass}
+            className={inputClass(!!errors.email)}
             {...register('email')}
           />
           {errors.email && <p className="mt-1 text-xs text-red-600">{errors.email.message}</p>}
@@ -75,7 +79,7 @@ export function LoginPage() {
             type="password"
             autoComplete="current-password"
             aria-invalid={!!errors.password}
-            className={inputClass}
+            className={inputClass(!!errors.password)}
             {...register('password')}
           />
           {errors.password && (
