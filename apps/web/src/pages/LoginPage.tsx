@@ -42,7 +42,7 @@ export function LoginPage() {
     formState: { errors, isSubmitting },
   } = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: '', password: '' },
+    defaultValues: { email: '', password: '', rememberMe: true },
   });
 
   if (!isPending && session) return <Navigate to="/" replace />;
@@ -91,7 +91,7 @@ export function LoginPage() {
           {errors.email && <p className="mt-1 text-xs text-red-600">{errors.email.message}</p>}
         </div>
 
-        <div className="mb-6">
+        <div className="mb-4">
           <label htmlFor="password" className="mb-1 block text-sm font-medium">
             Password
           </label>
@@ -119,6 +119,15 @@ export function LoginPage() {
             <p className="mt-1 text-xs text-red-600">{errors.password.message}</p>
           )}
         </div>
+
+        <label className="mb-6 flex items-center gap-2 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            className="h-4 w-4 rounded border-slate-300 accent-slate-900"
+            {...register('rememberMe')}
+          />
+          Remember me
+        </label>
 
         <button
           type="submit"
