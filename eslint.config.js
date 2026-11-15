@@ -23,6 +23,11 @@ export default tseslint.config(
     },
   },
   {
+    // shadcn/ui components export variants alongside components
+    files: ['apps/web/src/components/ui/**/*.tsx'],
+    rules: { 'react-refresh/only-export-components': 'off' },
+  },
+  {
     rules: {
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
     },
