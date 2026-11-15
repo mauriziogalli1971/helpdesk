@@ -6,16 +6,36 @@ import { loginSchema, type LoginInput } from '@ticket/shared';
 import { signIn, useSession } from '../lib/auth-client';
 
 const inputClass = (hasError: boolean) =>
-  `w-full rounded-md border px-3 py-2 text-sm focus:outline-none focus:ring-1 ${
+  `w-full rounded-md border px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-1 ${
     hasError
       ? 'border-red-500 focus:border-red-500 focus:ring-red-500'
       : 'border-slate-300 focus:border-slate-900 focus:ring-slate-900'
   }`;
 
+function EyeIcon({ off }: { off: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="h-5 w-5"
+      aria-hidden="true"
+    >
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+      {off && <path d="M3 3l18 18" />}
+    </svg>
+  );
+}
+
 export function LoginPage() {
   const navigate = useNavigate();
   const { data: session, isPending } = useSession();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
   const {
     register,
     handleSubmit,
@@ -63,6 +83,7 @@ export function LoginPage() {
             id="email"
             type="email"
             autoComplete="email"
+            placeholder="you@example.com"
             aria-invalid={!!errors.email}
             className={inputClass(!!errors.email)}
             {...register('email')}
@@ -74,14 +95,26 @@ export function LoginPage() {
           <label htmlFor="password" className="mb-1 block text-sm font-medium">
             Password
           </label>
-          <input
-            id="password"
-            type="password"
-            autoComplete="current-password"
-            aria-invalid={!!errors.password}
-            className={inputClass(!!errors.password)}
-            {...register('password')}
-          />
+          <div className="relative">
+            <input
+              id="password"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
+              placeholder="Enter your password"
+              aria-invalid={!!errors.password}
+              className={`${inputClass(!!errors.password)} pr-10`}
+              {...register('password')}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              aria-pressed={showPassword}
+              className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-500 hover:text-slate-900"
+            >
+              <EyeIcon off={showPassword} />
+            </button>
+          </div>
           {errors.password && (
             <p className="mt-1 text-xs text-red-600">{errors.password.message}</p>
           )}
