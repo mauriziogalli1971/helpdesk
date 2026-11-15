@@ -34,6 +34,28 @@ Before adding a dependency, check its latest version and peer/engine requirement
 
 npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/shared` (shared types/Zod schemas, built to `dist`).
 
+## Authentication (Better Auth)
+
+- **Server** `apps/api/src/auth.ts`: Prisma adapter, email/password only, **sign-up disabled** (users are created by an admin / the seed). Database sessions — no JWTs, no cookie cache. Env: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`; `trustedOrigins` = `WEB_ORIGIN`.
+- **Mounting** (`app.ts`): `app.all('/api/auth/*splat', toNodeHandler(auth))` must stay **before** `express.json()` (Better Auth parses its own body).
+- **Protecting API routes**: `requireAuth` middleware (`middleware/require-auth.ts`) → 401 `HttpError` if no session; session is on `res.locals.auth` (`AuthSession` type: `.user`, `.session`).
+- **Roles**: `Role` enum (`admin` | `agent`) and `ROLES` in `@ticket/shared`; must match the Prisma `Role` enum. `user.role` is a Better Auth `additionalField` with `input: false` (clients can never set it), default `agent`.
+- **Schema regeneration**: after changing auth config/plugins run `npx auth@latest generate --config src/auth.ts --output prisma/schema.prisma`, then `db:migrate`. The generator emits `role` as `String` — **re-apply the hand edit** `role Role @default(agent)` before migrating.
+- **Seed** (`prisma/seed.ts`): creates/promotes the admin via `auth.$context.internalAdapter` (not the disabled sign-up endpoint) so the password hash matches sign-in. Idempotent.
+- **Web client** `apps/web/src/lib/auth-client.ts`: `createAuthClient` with no baseURL (same origin, Vite proxies `/api`) + `inferAdditionalFields` for `role`; exports `useSession`, `signIn`, `signOut`.
+- **Web routing**: protected routes are children of `RequireAuth` in `router.tsx` (redirects to `/login`); `LoginPage` redirects to `/` when already signed in. Login form uses `loginSchema` from `@ticket/shared` (`email`, `password`, `rememberMe`).
+- Not yet implemented: role-based guards (admin-only routes/endpoints), inactive-user rejection, auth tests (plan task 3.14).
+
+## UI (shadcn/ui)
+
+- shadcn/ui in `apps/web` (`components.json`, style **base-nova** → built on **Base UI**, not Radix; icons: lucide-react). Add components from `apps/web`: `npx shadcn@latest add <name>`.
+- Generated components import `cn` from the `cn` npm package (shadcn's own); `@/lib/utils` also exists. Don't hand-edit `src/components/ui/*` unless needed.
+- Base UI form controls (Checkbox, Select, …) aren't native inputs → wire them to React Hook Form with `Controller` (`checked` / `onCheckedChange`), not `register`.
+- Use theme tokens (`bg-background`, `text-foreground`, `bg-muted`, `text-destructive`, …) instead of raw palette colors.
+- `@/*` alias → `apps/web/src/*` (tsconfig `paths`, no `baseUrl`; Vite `resolve.alias`).
+- ESLint `react-refresh/only-export-components` is off for `src/components/ui/**`.
+- `index.css`: CSS that must override utilities (e.g. Chrome autofill fix) goes **outside** `@layer base` — layered rules lose to utility classes.
+
 ## Commands
 
 - `npm run dev` — build shared, then run shared (watch), api (:3000) and web (:5173, proxies `/api`)
@@ -46,4 +68,3 @@ Run typecheck and lint after changes.
 - ESM everywhere; API imports use `.js` extensions (NodeNext).
 - API errors: throw `HttpError` or let Zod errors bubble — the central error handler formats them. Express 5 forwards async errors automatically.
 - Validate env vars in `apps/api/src/env.ts`; add new ones to `.env.example`.
-- Auth: Better Auth (`apps/api/src/auth.ts`) with database sessions (no JWTs). Protect routes with `requireAuth`; after changing auth config/plugins, regenerate schema with `npx auth@latest generate --config src/auth.ts --output prisma/schema.prisma` then `db:migrate`.
