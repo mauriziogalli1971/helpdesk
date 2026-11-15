@@ -28,7 +28,7 @@ Before adding a dependency, check its latest version and peer/engine requirement
 
 - Local PostgreSQL 18 (EnterpriseDB installer, `/Library/PostgreSQL/18`), database `helpdesk`; connection in `apps/api/.env` (`DATABASE_URL`).
 - pgvector is **not** installed locally yet — needed before task 2.8.
-- Prisma scripts (in `apps/api`): `db:generate`, `db:migrate`, `db:deploy`, `db:studio`.
+- Prisma scripts (in `apps/api`): `db:generate`, `db:migrate`, `db:deploy`, `db:studio`, `db:seed` (creates the admin from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`).
 
 ## Repo layout
 

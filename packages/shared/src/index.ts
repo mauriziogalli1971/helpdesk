@@ -6,3 +6,11 @@ export interface HealthResponse {
 }
 
 export const API_PREFIX = '/api';
+
+// Values must match the Prisma `Role` enum in apps/api/prisma/schema.prisma.
+export enum Role {
+  Admin = 'admin',
+  Agent = 'agent',
+}
+
+export const ROLES = Object.values(Role);
