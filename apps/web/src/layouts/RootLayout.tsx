@@ -1,4 +1,5 @@
-import { NavLink, Outlet } from 'react-router';
+import { NavLink, Outlet, useNavigate } from 'react-router';
+import { signOut, useSession } from '../lib/auth-client';
 
 const navItems = [
   { to: '/', label: 'Dashboard', end: true },
@@ -7,9 +8,17 @@ const navItems = [
 ];
 
 export function RootLayout() {
+  const navigate = useNavigate();
+  const { data: session } = useSession();
+
+  const handleSignOut = async () => {
+    await signOut();
+    navigate('/login', { replace: true });
+  };
+
   return (
     <div className="flex min-h-screen">
-      <aside className="w-56 shrink-0 border-r border-slate-200 bg-white p-4">
+      <aside className="flex w-56 shrink-0 flex-col border-r border-slate-200 bg-white p-4">
         <div className="mb-6 text-lg font-semibold">AI Tickets</div>
         <nav className="flex flex-col gap-1">
           {navItems.map((item) => (
@@ -27,6 +36,19 @@ export function RootLayout() {
             </NavLink>
           ))}
         </nav>
+        {session && (
+          <div className="mt-auto border-t border-slate-200 pt-4">
+            <div className="truncate text-sm font-medium">{session.user.name}</div>
+            <div className="mb-3 truncate text-xs text-slate-500">{session.user.email}</div>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
+            >
+              Sign out
+            </button>
+          </div>
+        )}
       </aside>
       <main className="flex-1 p-8">
         <Outlet />

@@ -49,7 +49,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [ ] 3.9 Verify/tune Better Auth rate limiting on sign-in
 - [ ] 3.10 Seed script: create initial admin from env vars (idempotent)
 - [ ] 3.11 Frontend: API client (`fetch` wrapper with credentials) + TanStack Query setup
-- [ ] 3.12 Frontend: login page (React Hook Form + Zod)
+- [x] 3.12 Frontend: login page (React Hook Form + Zod)
 - [ ] 3.13 Frontend: auth context via Better Auth React client (`useSession`), protected routes, logout button
 - [ ] 3.14 Tests: login/logout/me, inactive user rejected, role guard
 

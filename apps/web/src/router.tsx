@@ -6,17 +6,23 @@ import { TicketDetailPage } from './pages/TicketDetailPage';
 import { UsersPage } from './pages/UsersPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { RequireAuth } from './components/RequireAuth';
 
 export const router = createBrowserRouter([
   { path: '/login', Component: LoginPage },
   {
-    path: '/',
-    Component: RootLayout,
+    Component: RequireAuth,
     children: [
-      { index: true, Component: DashboardPage },
-      { path: 'tickets', Component: TicketsPage },
-      { path: 'tickets/:ticketId', Component: TicketDetailPage },
-      { path: 'users', Component: UsersPage },
+      {
+        path: '/',
+        Component: RootLayout,
+        children: [
+          { index: true, Component: DashboardPage },
+          { path: 'tickets', Component: TicketsPage },
+          { path: 'tickets/:ticketId', Component: TicketDetailPage },
+          { path: 'users', Component: UsersPage },
+        ],
+      },
     ],
   },
   { path: '*', Component: NotFoundPage },
