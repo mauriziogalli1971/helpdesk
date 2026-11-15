@@ -7,6 +7,7 @@ import { UsersPage } from './pages/UsersPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { RequireAuth } from './components/RequireAuth';
+import { RequireAdmin } from './components/RequireRole';
 
 export const router = createBrowserRouter([
   { path: '/login', Component: LoginPage },
@@ -20,7 +21,10 @@ export const router = createBrowserRouter([
           { index: true, Component: DashboardPage },
           { path: 'tickets', Component: TicketsPage },
           { path: 'tickets/:ticketId', Component: TicketDetailPage },
-          { path: 'users', Component: UsersPage },
+          {
+            Component: RequireAdmin,
+            children: [{ path: 'users', Component: UsersPage }],
+          },
         ],
       },
     ],

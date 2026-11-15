@@ -41,10 +41,12 @@ npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/share
 - **Protecting API routes**: `requireAuth` middleware (`middleware/require-auth.ts`) → 401 `HttpError` if no session; session is on `res.locals.auth` (`AuthSession` type: `.user`, `.session`).
 - **Roles**: `Role` enum (`admin` | `agent`) and `ROLES` in `@ticket/shared`; must match the Prisma `Role` enum. `user.role` is a Better Auth `additionalField` with `input: false` (clients can never set it), default `agent`.
 - **Schema regeneration**: after changing auth config/plugins run `npx auth@latest generate --config src/auth.ts --output prisma/schema.prisma`, then `db:migrate`. The generator emits `role` as `String` — **re-apply the hand edit** `role Role @default(agent)` before migrating.
-- **Seed** (`prisma/seed.ts`): creates/promotes the admin via `auth.$context.internalAdapter` (not the disabled sign-up endpoint) so the password hash matches sign-in. Idempotent.
+- **Seed** (`prisma/seed.ts`): creates/promotes the admin via `auth.$context.internalAdapter` (not the disabled sign-up endpoint) so the password hash matches sign-in. Idempotent. To create other users before the admin UI exists, use the same `internalAdapter.createUser` + `linkAccount` pattern from a script inside `apps/api` (run with `npx tsx`; scripts outside the package can't resolve its deps).
+- **Local test users** (dev DB only): admin `admin@example.com` and agent `agent@example.com` (role `agent`), both password `password123`.
 - **Web client** `apps/web/src/lib/auth-client.ts`: `createAuthClient` with no baseURL (same origin, Vite proxies `/api`) + `inferAdditionalFields` for `role`; exports `useSession`, `signIn`, `signOut`.
 - **Web routing**: protected routes are children of `RequireAuth` in `router.tsx` (redirects to `/login`); `LoginPage` redirects to `/` when already signed in. Login form uses `loginSchema` from `@ticket/shared` (`email`, `password`, `rememberMe`).
-- Not yet implemented: role-based guards (admin-only routes/endpoints), inactive-user rejection, auth tests (plan task 3.14).
+- **Role guards**: web — nest routes under `RequireAdmin` / `RequireRole` (`components/RequireRole.tsx`, redirects to `/`), nav items have `adminOnly`; API — `requireRole(Role.Admin)` (`middleware/require-role.ts`, 403) after `requireAuth`. `/users` is admin-only.
+- Not yet implemented: inactive-user rejection, auth tests (plan task 3.14).
 
 ## UI (shadcn/ui)
 
