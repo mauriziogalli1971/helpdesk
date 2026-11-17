@@ -20,7 +20,7 @@
      ```
      You could also set the redaction on the base `pino` logger in `apps/api/src/logger.ts` so all child loggers inherit it.
 
-2. ◐ **Partly fixed 2026-11-17:** `env.ts` now requires `https://` for `BETTER_AUTH_URL` and `WEB_ORIGIN` in production. Still open: set `NODE_ENV=production` explicitly in the Dockerfile and `rateLimit.enabled: true` in `auth.ts`.
+2. ◐ **Partly fixed 2026-11-17:** `env.ts` now requires `https://` for `BETTER_AUTH_URL` and `WEB_ORIGIN` in production. `auth.ts` now sets `rateLimit.enabled: isProduction` explicitly (production only, by choice, so dev/E2E never hit 429s). Still open: set `NODE_ENV=production` explicitly in the Dockerfile, since rate limiting still depends on it.
    **[LOW] Production security depends on env values that default to insecure settings**: `apps/api/src/env.ts:4`, `apps/api/src/env.ts:9`
    - **Issue:**
      - `NODE_ENV` defaults to `'development'`. If a deployment leaves it unset:

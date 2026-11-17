@@ -2,7 +2,7 @@ import { betterAuth } from 'better-auth';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { ROLES, Role } from '@ticket/shared';
 import { prisma } from './db/prisma.js';
-import { env } from './env.js';
+import { env, isProduction } from './env.js';
 
 // Secret and base URL are read from BETTER_AUTH_SECRET / BETTER_AUTH_URL.
 // Sessions are stored in the database (no secondary storage, no cookie cache).
@@ -20,6 +20,11 @@ export const auth = betterAuth({
     },
   },
   trustedOrigins: [env.WEB_ORIGIN],
+  // Production only, so dev and E2E runs never get 429s. Set explicitly rather
+  // than relying on Better Auth's NODE_ENV default. Default rule: 100 req / 10 s
+  // per IP and path; built-in stricter rules apply too (/sign-in/email: 3 / 10 s).
+  // In-memory store: per instance, reset on restart.
+  rateLimit: { enabled: isProduction },
 });
 
 export type AuthSession = typeof auth.$Infer.Session;
