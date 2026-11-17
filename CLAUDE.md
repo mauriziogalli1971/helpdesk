@@ -47,7 +47,7 @@ npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/share
 - **Web routing**: protected routes are children of `RequireAuth` in `router.tsx` (redirects to `/login`); `LoginPage` redirects to `/` when already signed in. Login form uses `loginSchema` from `@ticket/shared` (`email`, `password`, `rememberMe`).
 - **Role guards**: web — nest routes under `RequireAdmin` / `RequireRole` (`components/RequireRole.tsx`, redirects to `/`), nav items have `adminOnly`; API — `requireRole(Role.Admin)` (`middleware/require-role.ts`, 403) after `requireAuth`. `/users` is admin-only.
 - **Rate limiting**: Better Auth's built-in limiter, `rateLimit.enabled: isProduction` (off in development/test). Defaults: 100 req / 10 s per IP+path, `/sign-in/*` 3 / 10 s; in-memory store. Client IP resolution (`advanced.ipAddress`) still to configure for the host's proxy.
-- Not yet implemented: inactive-user rejection, auth tests (plan task 3.14).
+- Not yet implemented: inactive-user rejection, auth tests (plan task 3.14b).
 
 ## UI (shadcn/ui)
 

@@ -12,7 +12,7 @@
 
 - **Node.js + Express + TypeScript**
 - Zod for request validation (schemas shared with the frontend)
-- `helmet`, `express-rate-limit` for hardening
+- `helmet` for hardening; Better Auth's built-in rate limiter for auth routes, `express-rate-limit` for the inbound webhook
 
 ## Authentication — Database Sessions
 
