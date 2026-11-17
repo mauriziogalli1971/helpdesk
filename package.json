@@ -12,13 +12,17 @@
   "scripts": {
     "dev": "npm run build -w @ticket/shared && concurrently -n shared,api,web -c gray,blue,magenta \"npm run dev -w @ticket/shared\" \"npm run dev -w @ticket/api\" \"npm run dev -w @ticket/web\"",
     "build": "npm run build -w @ticket/shared && npm run build -w @ticket/api && npm run build -w @ticket/web",
-    "typecheck": "npm run build -w @ticket/shared && npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run build -w @ticket/shared && npm run typecheck --workspaces --if-present && tsc -p e2e/tsconfig.json",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:report": "playwright show-report"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
     "concurrently": "^10.0.7",
     "eslint": "^10.14.0",
     "eslint-config-prettier": "^10.1.8",

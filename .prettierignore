@@ -3,3 +3,6 @@ dist
 coverage
 package-lock.json
 apps/api/src/generated
+test-results
+playwright-report
+blob-report

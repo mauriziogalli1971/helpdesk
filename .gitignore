@@ -12,3 +12,10 @@ coverage
 
 # Prisma generated client
 apps/api/src/generated/
+
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+playwright/.auth/

@@ -58,6 +58,15 @@ npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/share
 - ESLint `react-refresh/only-export-components` is off for `src/components/ui/**`.
 - `index.css`: CSS that must override utilities (e.g. Chrome autofill fix) goes **outside** `@layer base` — layered rules lose to utility classes.
 
+## E2E (Playwright)
+
+- `playwright.config.ts` (root) + `e2e/` (tests go here; Chromium only). `@playwright/test` is a root devDependency.
+- **Separate database** `helpdesk_test`, config in `e2e/.env` (copy `e2e/.env.example`). The DB name must end in `_test` — `e2e/prepare-db.ts` refuses otherwise.
+- Each run, the API webServer builds shared, runs `prisma migrate reset --force` + `prisma db seed` on the test DB (seeds the `SEED_ADMIN_*` admin), then starts the API on **:3001**; Vite runs on **:5174** with `API_PROXY_TARGET` pointing its `/api` proxy at :3001. Servers are never reused, so dev (:3000/:5173) can run alongside.
+- DB prep lives in the webServer command, not `globalSetup` (web servers start before globalSetup, and `/api/health` needs a migrated DB).
+- Prisma blocks `migrate reset` when invoked by Claude Code: ask the user for explicit consent before running E2E, then pass it via `PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION`.
+- Scripts: `npm run test:e2e`, `test:e2e:ui`, `test:e2e:report`.
+
 ## Commands
 
 - `npm run dev` — build shared, then run shared (watch), api (:3000) and web (:5173, proxies `/api`)

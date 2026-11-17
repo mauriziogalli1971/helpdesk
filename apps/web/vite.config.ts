@@ -13,7 +13,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:3000',
+      // Overridden by Playwright to point at the E2E API server.
+      '/api': process.env.API_PROXY_TARGET ?? 'http://localhost:3000',
     },
   },
 });
