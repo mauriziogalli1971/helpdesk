@@ -41,7 +41,7 @@ Before writing, fetch current Playwright docs with Context7 (`resolve-library-id
 - Always run `npm run typecheck` and `npm run lint` after writing.
 - Running specs (`npm run test:e2e -- e2e/<file>.spec.ts`) resets the test DB with `prisma migrate reset`, which Prisma blocks for AI agents. **Only run if the caller explicitly says the user consented**; then set `PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION` to the user's consent statement for that command. Otherwise stop after typecheck/lint and say the tests were not run.
 - Never point a run at a database whose name doesn't end in `_test`, and never edit `e2e/.env`.
-- On failure: read the error and trace (`test-results/`, `npm run test:e2e:report`), fix the test if the test is wrong. If the app is wrong, leave the test failing (or `test.fixme` with a reason) and report the bug — don't change the app.
+- On failure: read the error and trace (`e2e/test-results/`, `npm run test:e2e:report`), fix the test if the test is wrong. If the app is wrong, leave the test failing (or `test.fixme` with a reason) and report the bug — don't change the app.
 
 ## 6. Scope limits
 

@@ -13,11 +13,14 @@ const WEB_URL = `http://localhost:${WEB_PORT}`;
 
 export default defineConfig({
   testDir: './e2e',
+  outputDir: './e2e/test-results', // traces, screenshots, failure artifacts
   fullyParallel: false, // tests share one database
   workers: 1,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  reporter: process.env.CI ? 'github' : 'html',
+  reporter: process.env.CI
+    ? 'github'
+    : [['html', { outputFolder: './e2e/playwright-report', open: 'on-failure' }]],
   use: {
     baseURL: WEB_URL,
     trace: 'on-first-retry',
