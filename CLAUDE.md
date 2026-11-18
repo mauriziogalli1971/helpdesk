@@ -67,6 +67,7 @@ npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/share
 - DB prep lives in the webServer command, not `globalSetup` (web servers start before globalSetup, and `/api/health` needs a migrated DB).
 - Prisma blocks `migrate reset` when invoked by Claude Code: ask the user for explicit consent before running E2E, then pass it via `PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION`.
 - Scripts: `npm run test:e2e`, `test:e2e:ui`, `test:e2e:report`.
+- Use the `e2e-test-writer` subagent (`.claude/agents/e2e-test-writer.md`) to add or update specs.
 
 ## Commands
 
