@@ -43,6 +43,8 @@ export default defineConfig({
         WEB_ORIGIN: WEB_URL,
         SEED_ADMIN_EMAIL: requireEnv('SEED_ADMIN_EMAIL'),
         SEED_ADMIN_PASSWORD: requireEnv('SEED_ADMIN_PASSWORD'),
+        SEED_AGENT_EMAIL: requireEnv('SEED_AGENT_EMAIL'),
+        SEED_AGENT_PASSWORD: requireEnv('SEED_AGENT_PASSWORD'),
       },
       reuseExistingServer: false, // a reused server could be pointed at the dev DB
       timeout: 60_000,

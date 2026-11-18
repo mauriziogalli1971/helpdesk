@@ -28,7 +28,7 @@ Before adding a dependency, check its latest version and peer/engine requirement
 
 - Local PostgreSQL 18 (EnterpriseDB installer, `/Library/PostgreSQL/18`), database `helpdesk`; connection in `apps/api/.env` (`DATABASE_URL`).
 - pgvector is **not** installed locally yet — needed before task 2.8.
-- Prisma scripts (in `apps/api`): `db:generate`, `db:migrate`, `db:deploy`, `db:studio`, `db:seed` (creates the admin from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`).
+- Prisma scripts (in `apps/api`): `db:generate`, `db:migrate`, `db:deploy`, `db:studio`, `db:seed` (creates the admin from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`, plus an agent if `SEED_AGENT_EMAIL` / `SEED_AGENT_PASSWORD` are set).
 
 ## Repo layout
 
@@ -47,7 +47,8 @@ npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/share
 - **Web routing**: protected routes are children of `RequireAuth` in `router.tsx` (redirects to `/login`); `LoginPage` redirects to `/` when already signed in. Login form uses `loginSchema` from `@ticket/shared` (`email`, `password`, `rememberMe`).
 - **Role guards**: web — nest routes under `RequireAdmin` / `RequireRole` (`components/RequireRole.tsx`, redirects to `/`), nav items have `adminOnly`; API — `requireRole(Role.Admin)` (`middleware/require-role.ts`, 403) after `requireAuth`. `/users` is admin-only.
 - **Rate limiting**: Better Auth's built-in limiter, `rateLimit.enabled: isProduction` (off in development/test). Defaults: 100 req / 10 s per IP+path, `/sign-in/*` 3 / 10 s; in-memory store. Client IP resolution (`advanced.ipAddress`) still to configure for the host's proxy.
-- Not yet implemented: inactive-user rejection, auth tests (plan task 3.14b).
+- **Origin/CSRF checks**: `advanced.disableOriginCheck` / `disableCSRFCheck` are set to `false` explicitly — Better Auth disables both by default under `NODE_ENV=test`, which the E2E API uses.
+- Auth E2E specs: `e2e/auth-*.spec.ts`. Not yet implemented: inactive-user rejection.
 
 ## UI (shadcn/ui)
 
@@ -63,7 +64,7 @@ npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/share
 
 - `playwright.config.ts` (root) + `e2e/` (tests go here; Chromium only). `@playwright/test` is a root devDependency.
 - **Separate database** `helpdesk_test`, config in `e2e/.env` (copy `e2e/.env.example`). The DB name must end in `_test` — `e2e/prepare-db.ts` refuses otherwise.
-- Each run, the API webServer builds shared, runs `prisma migrate reset --force` + `prisma db seed` on the test DB (seeds the `SEED_ADMIN_*` admin), then starts the API on **:3001**; Vite runs on **:5174** with `API_PROXY_TARGET` pointing its `/api` proxy at :3001. Servers are never reused, so dev (:3000/:5173) can run alongside.
+- Each run, the API webServer builds shared, runs `prisma migrate reset --force` + `prisma db seed` on the test DB (seeds the `SEED_ADMIN_*` admin and `SEED_AGENT_*` agent), then starts the API on **:3001**; Vite runs on **:5174** with `API_PROXY_TARGET` pointing its `/api` proxy at :3001. Servers are never reused, so dev (:3000/:5173) can run alongside.
 - DB prep lives in the webServer command, not `globalSetup` (web servers start before globalSetup, and `/api/health` needs a migrated DB).
 - Prisma blocks `migrate reset` when invoked by Claude Code: ask the user for explicit consent before running E2E, then pass it via `PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION`.
 - Scripts: `npm run test:e2e`, `test:e2e:ui`, `test:e2e:report`.

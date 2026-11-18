@@ -25,6 +25,10 @@ export const auth = betterAuth({
   // per IP and path; built-in stricter rules apply too (/sign-in/email: 3 / 10 s).
   // In-memory store: per instance, reset on restart.
   rateLimit: { enabled: isProduction },
+  // Better Auth turns both checks off by default when NODE_ENV=test, so E2E
+  // would never exercise the CSRF / trusted-origin protection production relies
+  // on. Keep them on everywhere.
+  advanced: { disableOriginCheck: false, disableCSRFCheck: false },
 });
 
 export type AuthSession = typeof auth.$Infer.Session;

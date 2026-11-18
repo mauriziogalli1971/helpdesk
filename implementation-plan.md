@@ -57,7 +57,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [x] 3.12 Frontend: login page (React Hook Form + Zod)
 - [x] 3.13 Frontend: auth context via Better Auth React client (`useSession`), protected routes, logout button
 - [ ] 3.14a Vitest + Supertest setup for `apps/api` with a separate `*_test` database
-- [ ] 3.14b Tests: login/logout/me, inactive user rejected, role guard
+- [ ] 3.14b Tests: login/logout/me, inactive user rejected, role guard _(E2E for login/logout/session/role guard done in `e2e/auth-*.spec.ts`; inactive-user rejection pending)_
 
 **Checkpoint:** seeded admin can log in, refresh keeps the session, logout ends it.
 
