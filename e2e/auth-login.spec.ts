@@ -5,11 +5,11 @@ test.describe('Login page', () => {
     await page.goto('/login');
   });
 
-  test('renders the sign-in form', async ({ page }) => {
+  test('renders the sign-in form with "Remember me" unchecked', async ({ page }) => {
     await expect(page.getByText('Sign in to your account')).toBeVisible();
     await expect(page.getByLabel('Email', { exact: true })).toBeEmpty();
     await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'password');
-    await expect(page.getByRole('checkbox', { name: 'Remember me' })).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: 'Remember me' })).not.toBeChecked();
     await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
     await expect(page.getByRole('alert')).toBeHidden();
   });

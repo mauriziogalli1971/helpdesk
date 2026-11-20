@@ -24,7 +24,7 @@ export function LoginPage() {
     formState: { errors, isSubmitting },
   } = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: '', password: '', rememberMe: true },
+    defaultValues: { email: '', password: '', rememberMe: false },
   });
 
   if (!isPending && session) return <Navigate to="/" replace />;

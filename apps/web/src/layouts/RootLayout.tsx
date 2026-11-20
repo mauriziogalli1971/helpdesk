@@ -1,4 +1,4 @@
-import { NavLink, Outlet, useNavigate } from 'react-router';
+import { Link, NavLink, Outlet, useNavigate } from 'react-router';
 import { Role } from '@ticket/shared';
 import { signOut, useSession } from '../lib/auth-client';
 
@@ -21,7 +21,9 @@ export function RootLayout() {
   return (
     <div className="flex min-h-screen">
       <aside className="flex w-56 shrink-0 flex-col border-r border-slate-200 bg-white p-4">
-        <div className="mb-6 text-lg font-semibold">AI Tickets</div>
+        <div className="mb-6 text-lg font-semibold">
+          <Link to={'/'}>AI Tickets</Link>
+        </div>
         <nav className="flex flex-col gap-1">
           {navItems
             .filter((item) => !item.adminOnly || isAdmin)

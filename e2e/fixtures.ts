@@ -37,16 +37,19 @@ export const agent: Credentials = {
   password: requireEnv('SEED_AGENT_PASSWORD'),
 };
 
-/** Fills and submits the login form through the UI. Does not wait for navigation. */
+/**
+ * Fills and submits the login form through the UI. Does not wait for navigation.
+ * "Remember me" is always set explicitly to `rememberMe`; the option defaults to
+ * `false`, matching the form's default (a user who leaves the box alone).
+ */
 export async function submitLogin(
   page: Page,
   { email, password }: Credentials,
-  { rememberMe = true }: { rememberMe?: boolean } = {},
+  { rememberMe = false }: { rememberMe?: boolean } = {},
 ) {
   await page.getByLabel('Email', { exact: true }).fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
-  const remember = page.getByRole('checkbox', { name: 'Remember me' });
-  if ((await remember.isChecked()) !== rememberMe) await remember.click();
+  await page.getByRole('checkbox', { name: 'Remember me' }).setChecked(rememberMe);
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
 
