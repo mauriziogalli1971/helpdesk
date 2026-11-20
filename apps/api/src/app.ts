@@ -5,6 +5,7 @@ import { API_PREFIX } from '@ticket/shared';
 import { logger } from './logger.js';
 import { auth } from './auth.js';
 import { healthRouter } from './routes/health.js';
+import { usersRouter } from './routes/users.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 
 export function createApp() {
@@ -17,6 +18,7 @@ export function createApp() {
   app.use(express.json({ limit: '1mb' }));
 
   app.use(`${API_PREFIX}/health`, healthRouter);
+  app.use(`${API_PREFIX}/users`, usersRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -17,6 +17,20 @@ export enum Role {
 
 export const ROLES = Object.values(Role);
 
+/** A user as listed in the admin user management page. */
+export interface UserSummary {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  /** ISO 8601 timestamp. */
+  createdAt: string;
+}
+
+export interface ListUsersResponse {
+  users: UserSummary[];
+}
+
 export const loginSchema = z.object({
   email: z.email('Enter a valid email address'),
   password: z.string().min(1, 'Password is required'),

@@ -53,7 +53,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [ ] 3.8 Origin-check middleware for non-auth mutating requests (CSRF), `helmet`
 - [x] 3.9 Better Auth rate limiting on sign-in (production only; proxy IP config in 13.5a)
 - [x] 3.10 Seed script: create initial admin from env vars (idempotent)
-- [ ] 3.11 Frontend: API client (`fetch` wrapper with credentials) + TanStack Query setup
+- [x] 3.11 Frontend: API client (`fetch` wrapper with credentials) + TanStack Query setup
 - [x] 3.12 Frontend: login page (React Hook Form + Zod)
 - [x] 3.13 Frontend: auth context via Better Auth React client (`useSession`), protected routes, logout button
 - [ ] 3.14a Vitest + Supertest setup for `apps/api` with a separate `*_test` database
@@ -63,12 +63,12 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 
 ## Phase 4 — User Management (Admin)
 
-- [ ] 4.1 `GET /api/users` (admin) — list agents with categories and status
+- [x] 4.1 `GET /api/users` (admin) — list agents with categories and status _(lists all users with role; add categories and status once they exist)_
 - [ ] 4.2 `POST /api/users` (admin) — create agent with password and categories
 - [ ] 4.3 `PATCH /api/users/:id` (admin) — update name, categories, active flag
 - [ ] 4.4 Deactivation deletes the user's sessions
 - [ ] 4.5 `DELETE /api/users/:id` (admin) — delete agent + sessions (open tickets reassigned in Phase 9)
-- [ ] 4.6 Frontend: users page with table
+- [x] 4.6 Frontend: users page with table
 - [ ] 4.7 Frontend: create/edit agent dialog with category multi-select
 - [ ] 4.8 Frontend: deactivate/delete actions with confirmation
 - [x] 4.9 Role-based navigation (users page visible to admin only)

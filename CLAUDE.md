@@ -41,14 +41,19 @@ npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/share
 - **Protecting API routes**: `requireAuth` middleware (`middleware/require-auth.ts`) → 401 `HttpError` if no session; session is on `res.locals.auth` (`AuthSession` type: `.user`, `.session`).
 - **Roles**: `Role` enum (`admin` | `agent`) and `ROLES` in `@ticket/shared`; must match the Prisma `Role` enum. `user.role` is a Better Auth `additionalField` with `input: false` (clients can never set it), default `agent`.
 - **Schema regeneration**: after changing auth config/plugins run `npx auth@latest generate --config src/auth.ts --output prisma/schema.prisma`, then `db:migrate`. The generator emits `role` as `String` — **re-apply the hand edit** `role Role @default(agent)` before migrating.
-- **Seed** (`prisma/seed.ts`): creates/promotes the admin via `auth.$context.internalAdapter` (not the disabled sign-up endpoint) so the password hash matches sign-in. Idempotent. To create other users before the admin UI exists, use the same `internalAdapter.createUser` + `linkAccount` pattern from a script inside `apps/api` (run with `npx tsx`; scripts outside the package can't resolve its deps).
+- **Seed** (`prisma/seed.ts`): creates the admin (and the optional `SEED_AGENT_*` agent) via `upsertUser` → `auth.$context.internalAdapter` (not the disabled sign-up endpoint) so the password hash matches sign-in. Idempotent (existing users keep their password, role is re-applied). To create other users before the admin UI exists, use the same `internalAdapter.createUser` + `linkAccount` pattern from a script inside `apps/api` (run with `npx tsx`; scripts outside the package can't resolve its deps).
 - **Local test users** (dev DB only): admin `admin@example.com` and agent `agent@example.com` (role `agent`), both password `password123`.
 - **Web client** `apps/web/src/lib/auth-client.ts`: `createAuthClient` with no baseURL (same origin, Vite proxies `/api`) + `inferAdditionalFields` for `role`; exports `useSession`, `signIn`, `signOut`.
 - **Web routing**: protected routes are children of `RequireAuth` in `router.tsx` (redirects to `/login`); `LoginPage` redirects to `/` when already signed in. Login form uses `loginSchema` from `@ticket/shared` (`email`, `password`, `rememberMe`).
 - **Role guards**: web — nest routes under `RequireAdmin` / `RequireRole` (`components/RequireRole.tsx`, redirects to `/`), nav items have `adminOnly`; API — `requireRole(Role.Admin)` (`middleware/require-role.ts`, 403) after `requireAuth`. `/users` is admin-only.
 - **Rate limiting**: Better Auth's built-in limiter, `rateLimit.enabled: isProduction` (off in development/test). Defaults: 100 req / 10 s per IP+path, `/sign-in/*` 3 / 10 s; in-memory store. Client IP resolution (`advanced.ipAddress`) still to configure for the host's proxy.
 - **Origin/CSRF checks**: `advanced.disableOriginCheck` / `disableCSRFCheck` are set to `false` explicitly — Better Auth disables both by default under `NODE_ENV=test`, which the E2E API uses.
-- Auth E2E specs: `e2e/auth-*.spec.ts`. Not yet implemented: inactive-user rejection.
+- Not yet implemented: inactive-user rejection. Known gap: `RequireAuth` doesn't keep the intended URL, so a deep link goes `/login` → `/` after sign-in.
+
+## API client & data fetching
+
+- Web: `apiFetch<T>(path)` (`apps/web/src/lib/api.ts`) prefixes `/api`, sends the session cookie, throws `ApiError(status, message)` on non-2xx. TanStack Query via `QueryClientProvider` in `main.tsx` (`lib/query-client.ts`: no retries on 4xx). Query hooks live in `src/hooks/` (e.g. `use-users.ts`).
+- API: one router per resource in `apps/api/src/routes/`, mounted in `app.ts` under `API_PREFIX`; admin-only routers call `router.use(requireAuth, requireRole(Role.Admin))`. Response types live in `@ticket/shared` (e.g. `ListUsersResponse`). Always `select` explicit user fields.
 
 ## UI (shadcn/ui)
 
@@ -63,12 +68,13 @@ npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/share
 ## E2E (Playwright)
 
 - `playwright.config.ts` (root) + `e2e/` (tests go here; Chromium only). `@playwright/test` is a root devDependency.
-- **Separate database** `helpdesk_test`, config in `e2e/.env` (copy `e2e/.env.example`). The DB name must end in `_test` — `e2e/prepare-db.ts` refuses otherwise.
+- **Separate database** `helpdesk_test`, config in `e2e/.env` (copy `e2e/.env.example`; `SEED_ADMIN_*` and `SEED_AGENT_*` are required). The DB name must end in `_test` — `e2e/prepare-db.ts` refuses otherwise.
 - Each run, the API webServer builds shared, runs `prisma migrate reset --force` + `prisma db seed` on the test DB (seeds the `SEED_ADMIN_*` admin and `SEED_AGENT_*` agent), then starts the API on **:3001**; Vite runs on **:5174** with `API_PROXY_TARGET` pointing its `/api` proxy at :3001. Servers are never reused, so dev (:3000/:5173) can run alongside.
 - DB prep lives in the webServer command, not `globalSetup` (web servers start before globalSetup, and `/api/health` needs a migrated DB).
 - Prisma blocks `migrate reset` when invoked by Claude Code: ask the user for explicit consent before running E2E, then pass it via `PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION`.
-- Scripts: `npm run test:e2e`, `test:e2e:ui`, `test:e2e:report`.
-- Use the `e2e-test-writer` subagent (`.claude/agents/e2e-test-writer.md`) to add or update specs.
+- Scripts: `npm run test:e2e`, `test:e2e:ui`, `test:e2e:report`. Artifacts go to `e2e/test-results/`, the HTML report to `e2e/playwright-report/` (both gitignored).
+- Specs: `auth-login`, `auth-session`, `auth-roles`, `auth-api`, `users`. Shared helpers in `e2e/fixtures.ts`: `admin` / `agent` credentials, `loginAs` (UI), `apiStorageState` (API sign-in), `adminPage` / `adminRequest` (admin session shared per worker), `ORIGIN_HEADER` (Better Auth needs a trusted `Origin` on cookie POSTs).
+- Use the `e2e-test-writer` subagent (`.claude/agents/e2e-test-writer.md`) to add or update specs. It can't run the suite (the Prisma consent must come from the user directly): have it write and `--list` the specs, then run them from the main session after asking the user.
 
 ## Commands
 
