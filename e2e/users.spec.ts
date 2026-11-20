@@ -58,7 +58,9 @@ test.describe('Users page (admin)', () => {
     ).toBeVisible();
   });
 
-  test('shows a loading row until the list arrives', async ({ adminPage }) => {
+  test('announces loading and marks the table busy until the list arrives', async ({
+    adminPage,
+  }) => {
     let release!: () => void;
     const released = new Promise<void>((resolve) => (release = resolve));
     await adminPage.route('**/api/users', async (route) => {
@@ -68,11 +70,15 @@ test.describe('Users page (admin)', () => {
 
     await adminPage.goto('/users');
     const table = adminPage.getByRole('table', { name: 'Users' });
+    // The status is visually hidden (sr-only), so assert presence rather than visibility.
+    const loadingStatus = adminPage.getByRole('status').filter({ hasText: 'Loading users…' });
 
-    await expect(table.getByRole('cell', { name: 'Loading…' })).toBeVisible();
+    await expect(loadingStatus).toBeAttached();
+    await expect(table).toHaveAttribute('aria-busy', 'true');
     release();
     await expect(table.getByRole('cell', { name: seededAdmin.email })).toBeVisible();
-    await expect(table.getByRole('cell', { name: 'Loading…' })).toBeHidden();
+    await expect(loadingStatus).toHaveCount(0);
+    await expect(table).toHaveAttribute('aria-busy', 'false');
   });
 
   test('shows an error alert when the API fails', async ({ adminPage }) => {

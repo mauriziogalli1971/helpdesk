@@ -1,6 +1,8 @@
 import { Role } from '@ticket/shared';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
+import { LoadingStatus } from '@/components/PageSkeleton';
 import {
   Table,
   TableBody,
@@ -17,6 +19,8 @@ const roleLabel: Record<Role, string> = {
   [Role.Agent]: 'Agent',
 };
 
+const SKELETON_ROWS = 3;
+
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
 export function UsersPage() {
@@ -25,6 +29,7 @@ export function UsersPage() {
   return (
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-semibold">Users</h1>
+      {isPending && <LoadingStatus label="Loading users…" />}
 
       {isError ? (
         <Alert variant="destructive">
@@ -43,11 +48,22 @@ export function UsersPage() {
           </TableHeader>
           <TableBody>
             {isPending ? (
-              <TableRow>
-                <TableCell colSpan={4} className="text-muted-foreground">
-                  Loading…
-                </TableCell>
-              </TableRow>
+              Array.from({ length: SKELETON_ROWS }, (_, i) => (
+                <TableRow key={i} aria-hidden="true">
+                  <TableCell>
+                    <Skeleton className="h-4 w-28" />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton className="h-4 w-44" />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton className="h-5 w-14 rounded-full" />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton className="h-4 w-24" />
+                  </TableCell>
+                </TableRow>
+              ))
             ) : data.users.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={4} className="text-muted-foreground">

@@ -63,6 +63,7 @@ npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/share
 - Use theme tokens (`bg-background`, `text-foreground`, `bg-muted`, `text-destructive`, …) instead of raw palette colors.
 - `@/*` alias → `apps/web/src/*` (tsconfig `paths`, no `baseUrl`; Vite `resolve.alias`).
 - ESLint `react-refresh/only-export-components` is off for `src/components/ui/**`.
+- **Loading states use skeletons, not "Loading…" text**: shadcn `Skeleton` shaped like the real content (e.g. table rows in `UsersPage`), plus helpers in `components/PageSkeleton.tsx` — `AppShellSkeleton` (session check in `RequireAuth`), `PageSkeleton` (content area, `RequireRole`), `LoadingStatus` (visually hidden `role="status"` announcement). Skeletons are `aria-hidden`; the loading region gets `aria-busy` and a `LoadingStatus`. E2E checks the status and `aria-busy`, not the skeletons.
 - `index.css`: CSS that must override utilities (e.g. Chrome autofill fix) goes **outside** `@layer base` — layered rules lose to utility classes.
 
 ## E2E (Playwright)
