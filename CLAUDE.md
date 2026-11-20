@@ -22,6 +22,7 @@ Before adding a dependency, check its latest version and peer/engine requirement
 
 - Node **22.14** locally → React Router pinned to **7.x** (v8 needs Node ≥ 22.22).
 - TypeScript pinned to **~6.0** (typescript-eslint supports < 6.1).
+- jsdom pinned to **~29.1** in `apps/web` (jsdom 30+ needs Node ≥ 22.22.2).
 - Prisma pinned to **7.10.x** (npm `latest` is an 8.0 RC). Prisma 7: `prisma.config.ts` holds the DB URL, `prisma-client` generator outputs to `apps/api/src/generated/prisma` (gitignored), `PrismaPg` driver adapter required.
 
 ## Database
@@ -66,6 +67,25 @@ npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/share
 - **Loading states use skeletons, not "Loading…" text**: shadcn `Skeleton` shaped like the real content (e.g. table rows in `UsersPage`), plus helpers in `components/PageSkeleton.tsx` — `AppShellSkeleton` (session check in `RequireAuth`), `PageSkeleton` (content area, `RequireRole`), `LoadingStatus` (visually hidden `role="status"` announcement). Skeletons are `aria-hidden`; the loading region gets `aria-busy` and a `LoadingStatus`. E2E checks the status and `aria-busy`, not the skeletons.
 - `index.css`: CSS that must override utilities (e.g. Chrome autofill fix) goes **outside** `@layer base` — layered rules lose to utility classes.
 
+## Component tests (Vitest + React Testing Library)
+
+Setup (`apps/web` only): the `test` block in `apps/web/vite.config.ts` (jsdom, `include: src/**/*.test.{ts,tsx}`, `css: false`) and `src/test/setup.ts` (jest-dom matchers, `cleanup()` and `vi.restoreAllMocks()` after each test). No Vitest globals — import `describe` / `it` / `expect` / `vi` from `vitest`. Reference: `src/pages/UsersPage.test.tsx`.
+
+**Running** (from the repo root; there is no root test script):
+- All once: `npm run test -w @ticket/web` (`vitest run`, no DB or servers needed — safe to run anytime, no consent required).
+- One file / one test: `npm run test -w @ticket/web -- src/pages/UsersPage.test.tsx` · `… -- -t "empty state"`.
+- While writing tests: `npm run test:watch -w @ticket/web` (watch mode, reruns on save; `q` to quit). Don't start watch mode from Claude Code — use `npm run test -w @ticket/web`.
+
+**Writing**:
+- Put `Name.test.tsx` next to the component or page it tests.
+- Render components that use queries with `renderWithQueryClient(ui)` (`src/test/render.tsx`): a fresh client per test from `createQueryClient({ retryDelay: 0 })` (`lib/query-client.ts`), so the real retry policy applies (4xx: no retry; 5xx: 3 retries) without backoff waits.
+- Mock the network, not hooks: `vi.spyOn(globalThis, 'fetch')` returning `Response.json(body, { status })`, so `apiFetch` → hook → component run for real. Type fixtures with the `@ticket/shared` response types. A never-resolving promise (`new Promise<Response>(() => {})`) keeps a query in its loading state.
+- Query like a user: `getByRole` with accessible names (`table` named by its caption, `status`, `alert`, `heading`), `findBy*` / `waitFor` for async results; avoid test IDs and class names. Skeletons are `aria-hidden` — assert the `LoadingStatus` text and `aria-busy` instead.
+- Assert behaviour the user sees plus key wiring (request URL/options, retry count); one scenario per `it`: loading, success, empty, error.
+- Components that need routing: wrap in a `MemoryRouter` (add a helper next to `renderWithQueryClient` when first needed).
+- TS has `noUncheckedIndexedAccess`: compare whole arrays (`rows.map(...)` → `toEqual`) instead of indexing.
+- Check a new test can fail (break the code briefly, see it go red, revert), then run `npm run test -w @ticket/web`, typecheck and lint.
+
 ## E2E (Playwright)
 
 - `playwright.config.ts` (root) + `e2e/` (tests go here; Chromium only). `@playwright/test` is a root devDependency.
@@ -80,9 +100,9 @@ npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/share
 ## Commands
 
 - `npm run dev` — build shared, then run shared (watch), api (:3000) and web (:5173, proxies `/api`)
-- `npm run typecheck` · `npm run lint` · `npm run format` · `npm run build`
+- `npm run typecheck` · `npm run lint` · `npm run test -w @ticket/web` (component tests) · `npm run format` · `npm run build`
 
-Run typecheck and lint after changes.
+Run typecheck and lint after changes, and the component tests after web changes.
 
 ## Conventions
 
