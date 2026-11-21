@@ -11,6 +11,7 @@ const users: ListUsersResponse['users'] = [
     email: 'ada@example.com',
     role: Role.Admin,
     createdAt: '2026-01-15T10:00:00.000Z',
+    updatedAt: '2026-02-20T11:00:00.000Z',
   },
   {
     id: 'u2',
@@ -18,11 +19,14 @@ const users: ListUsersResponse['users'] = [
     email: 'bob@example.com',
     role: Role.Agent,
     createdAt: '2026-03-02T08:30:00.000Z',
+    updatedAt: '2026-04-10T16:45:00.000Z',
   },
 ];
 
-const formatDate = (iso: string) =>
-  new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(iso));
+const formatDateTime = (iso: string) =>
+  new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
+    new Date(iso),
+  );
 
 type Respond = () => Response | Promise<Response>;
 
@@ -86,19 +90,41 @@ describe('UsersPage', () => {
         user.name,
         user.email,
         user.role === Role.Admin ? 'Admin' : 'Agent',
-        formatDate(user.createdAt),
+        formatDateTime(user.createdAt),
+        formatDateTime(user.updatedAt),
+        'Edit',
       ]),
     );
 
     for (const user of users) {
-      expect(within(getTable()).getByText(formatDate(user.createdAt))).toHaveAttribute(
+      expect(within(getTable()).getByText(formatDateTime(user.createdAt))).toHaveAttribute(
         'datetime',
         user.createdAt,
+      );
+      expect(within(getTable()).getByText(formatDateTime(user.updatedAt))).toHaveAttribute(
+        'datetime',
+        user.updatedAt,
       );
     }
 
     expect(getTable()).toHaveAttribute('aria-busy', 'false');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('has Created, Updated and Actions columns and an Edit button per user', async () => {
+    mockFetch(json({ users }));
+
+    renderWithQueryClient(<UsersPage />);
+
+    await screen.findByText('ada@example.com');
+    expect(
+      within(getTable())
+        .getAllByRole('columnheader')
+        .map((header) => header.textContent),
+    ).toEqual(['Name', 'Email', 'Role', 'Created', 'Updated', 'Actions']);
+    for (const user of users) {
+      expect(screen.getByRole('button', { name: `Edit ${user.name}` })).toBeInTheDocument();
+    }
   });
 
   it('shows an empty state when there are no users', async () => {

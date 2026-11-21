@@ -1,12 +1,19 @@
-import type { CreateUserResponse, ListUsersResponse, UserSummary } from '@ticket/shared';
-import type { Page } from '@playwright/test';
+import type {
+  CreateUserResponse,
+  ListUsersResponse,
+  UpdateUserResponse,
+  UserSummary,
+} from '@ticket/shared';
+import type { APIRequestContext, Page, PlaywrightWorkerArgs } from '@playwright/test';
 import {
   admin,
   agent,
   apiStorageState,
+  type Credentials,
   expect,
   loginAs,
   ORIGIN_HEADER,
+  submitLogin,
   test,
   WEB_URL,
 } from './fixtures.js';
@@ -17,7 +24,14 @@ const seededAgent = { name: 'Agent', email: agent.email.toLowerCase(), role: 'Ag
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-const PUBLIC_USER_KEYS: (keyof UserSummary)[] = ['createdAt', 'email', 'id', 'name', 'role'];
+const PUBLIC_USER_KEYS: (keyof UserSummary)[] = [
+  'createdAt',
+  'email',
+  'id',
+  'name',
+  'role',
+  'updatedAt',
+];
 
 // The DB is reset once per run, so every created user needs a unique email.
 let userCounter = 0;
@@ -50,19 +64,72 @@ async function fillCreateUserForm(
   await dialog.getByLabel('Password', { exact: true }).fill(password);
 }
 
+/** Creates an agent through the API (as admin) and returns it with its password. */
+async function createUser(adminRequest: APIRequestContext, prefix: string) {
+  const input = newUser(prefix);
+  const res = await adminRequest.post('/api/users', { data: input });
+  expect(res.status(), `create ${input.email}`).toBe(201);
+  const { user } = (await res.json()) as CreateUserResponse;
+  return { ...user, password: input.password };
+}
+
+/** Status of an API sign-in attempt from a fresh, signed-out context. */
+async function signInStatus(
+  playwright: PlaywrightWorkerArgs['playwright'],
+  credentials: Credentials,
+) {
+  const request = await playwright.request.newContext({ baseURL: WEB_URL });
+  const res = await request.post('/api/auth/sign-in/email', {
+    data: credentials,
+    headers: ORIGIN_HEADER,
+  });
+  const status = res.status();
+  await request.dispose();
+  return status;
+}
+
+/** Opens the "Edit user" dialog for the row of `name` on /users and returns it. */
+async function openEditUserDialog(page: Page, name: string) {
+  await page.goto('/users');
+  await page.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit user' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
 // Agent redirect away from /users (UI) is covered in auth-roles.spec.ts.
 
 test.describe('Users page (admin)', () => {
-  test('lists the seeded users with name, email, role and created date', async ({ adminPage }) => {
+  test('lists the seeded users with name, email, role, dates and an edit action', async ({
+    adminPage,
+  }) => {
     await adminPage.goto('/users');
     const table = adminPage.getByRole('table', { name: 'Users' });
 
-    await expect(table.getByRole('columnheader')).toHaveText(['Name', 'Email', 'Role', 'Created']);
+    await expect(table.getByRole('columnheader')).toHaveText([
+      'Name',
+      'Email',
+      'Role',
+      'Created',
+      'Updated',
+      'Actions',
+    ]);
 
     for (const user of [seededAdmin, seededAgent]) {
       const row = table.getByRole('row').filter({ hasText: user.email });
-      await expect(row.getByRole('cell')).toHaveText([user.name, user.email, user.role, /\S/]);
-      await expect(row.locator('time')).toHaveAttribute('datetime', ISO_DATE);
+      await expect(row.getByRole('cell')).toHaveText([
+        user.name,
+        user.email,
+        user.role,
+        /\S/,
+        /\S/,
+        'Edit',
+      ]);
+      const times = row.locator('time');
+      await expect(times).toHaveCount(2);
+      await expect(times.nth(0)).toHaveAttribute('datetime', ISO_DATE);
+      await expect(times.nth(1)).toHaveAttribute('datetime', ISO_DATE);
+      await expect(row.getByRole('button', { name: `Edit ${user.name}` })).toBeVisible();
     }
   });
 
@@ -73,7 +140,7 @@ test.describe('Users page (admin)', () => {
     await expect(rows).toContainText([seededAdmin.email, seededAgent.email]);
   });
 
-  test('shows the same created date as the API', async ({ adminPage }) => {
+  test('shows the same created and updated dates as the API', async ({ adminPage }) => {
     const res = await adminPage.request.get('/api/users');
     const { users } = (await res.json()) as ListUsersResponse;
     const apiAdmin = users.find((u) => u.email === seededAdmin.email);
@@ -85,7 +152,8 @@ test.describe('Users page (admin)', () => {
       .getByRole('row')
       .filter({ hasText: seededAdmin.email });
 
-    await expect(row.locator('time')).toHaveAttribute('datetime', apiAdmin!.createdAt);
+    await expect(row.locator('time').nth(0)).toHaveAttribute('datetime', apiAdmin!.createdAt);
+    await expect(row.locator('time').nth(1)).toHaveAttribute('datetime', apiAdmin!.updatedAt);
   });
 
   test('is reachable from the nav and shows the table', async ({ adminPage }) => {
@@ -152,6 +220,7 @@ test.describe('GET /api/users', () => {
       expect(Object.keys(user).sort()).toEqual(PUBLIC_USER_KEYS);
       expect(user.createdAt).toMatch(ISO_DATE);
       expect(new Date(user.createdAt).toISOString()).toBe(user.createdAt);
+      expect(user.updatedAt).toMatch(ISO_DATE);
     }
 
     expect(body.users).toContainEqual(
@@ -195,7 +264,14 @@ test.describe('Create user (admin UI)', () => {
       .getByRole('table', { name: 'Users' })
       .getByRole('row')
       .filter({ hasText: user.email });
-    await expect(row.getByRole('cell')).toHaveText([user.name, user.email, 'Agent', /\S/]);
+    await expect(row.getByRole('cell')).toHaveText([
+      user.name,
+      user.email,
+      'Agent',
+      /\S/,
+      /\S/,
+      'Edit',
+    ]);
   });
 
   test('the created user can sign in and lands on the dashboard', async ({ adminPage, page }) => {
@@ -281,6 +357,7 @@ test.describe('POST /api/users', () => {
     });
     expect(body.user.id).toEqual(expect.any(String));
     expect(body.user.createdAt).toMatch(ISO_DATE);
+    expect(body.user.updatedAt).toMatch(ISO_DATE);
 
     const list = (await (await adminRequest.get('/api/users')).json()) as ListUsersResponse;
     expect(list.users).toContainEqual(body.user);
@@ -330,6 +407,271 @@ test.describe('POST /api/users', () => {
     await apiStorageState(request, agent);
 
     const res = await request.post('/api/users', { data: newUser('api-agent') });
+
+    expect(res.status()).toBe(403);
+    await request.dispose();
+  });
+});
+
+test.describe('Edit user (admin UI)', () => {
+  test('changes name and role: the dialog closes and the row is updated', async ({
+    adminPage,
+    adminRequest,
+  }) => {
+    const user = await createUser(adminRequest, 'ui-edit');
+    const newName = `${user.name} renamed`;
+    const dialog = await openEditUserDialog(adminPage, user.name);
+
+    await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue(user.name);
+    await dialog.getByLabel('Name', { exact: true }).fill(newName);
+    await dialog.getByRole('combobox', { name: 'Role' }).click();
+    await adminPage.getByRole('option', { name: 'Admin' }).click();
+    // toContainText: Base UI's Select.Icon adds a hidden '▼' text node to the trigger.
+    await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText('Admin');
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
+
+    await expect(dialog).toBeHidden();
+    const row = adminPage
+      .getByRole('table', { name: 'Users' })
+      .getByRole('row')
+      .filter({ hasText: user.email });
+    await expect(row.getByRole('cell')).toHaveText([
+      newName,
+      user.email,
+      'Admin',
+      /\S/,
+      /\S/,
+      'Edit',
+    ]);
+  });
+
+  test('a new password replaces the old one for sign-in', async ({
+    adminPage,
+    adminRequest,
+    page,
+  }) => {
+    const user = await createUser(adminRequest, 'ui-password');
+    const newPassword = `new-${Date.now()}`;
+    const dialog = await openEditUserDialog(adminPage, user.name);
+
+    await expect(dialog.getByText('Leave blank to keep the current password.')).toBeVisible();
+    await dialog.getByLabel('New password', { exact: true }).fill(newPassword);
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
+    await expect(dialog).toBeHidden();
+
+    // `page` is a separate, signed-out browser context.
+    await page.goto('/login');
+    await submitLogin(page, { email: user.email, password: user.password });
+    await expect(page.getByRole('alert')).toHaveText('Invalid email or password');
+
+    await loginAs(page, { email: user.email, password: newPassword });
+  });
+
+  test('shows the server error for a duplicate email and keeps the dialog open', async ({
+    adminPage,
+    adminRequest,
+  }) => {
+    const user = await createUser(adminRequest, 'ui-edit-dup');
+    const dialog = await openEditUserDialog(adminPage, user.name);
+
+    await dialog.getByLabel('Email', { exact: true }).fill(agent.email);
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
+
+    await expect(dialog.getByRole('alert')).toHaveText('A user with this email already exists');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+  });
+});
+
+test.describe('PATCH /api/users/:id', () => {
+  test('as admin updates the user and returns only public fields', async ({ adminRequest }) => {
+    const user = await createUser(adminRequest, 'api-edit');
+    const renamed = newUser('api-edited');
+    const mixedCaseEmail = renamed.email.toUpperCase();
+
+    const res = await adminRequest.patch(`/api/users/${user.id}`, {
+      data: { name: `  ${renamed.name}  `, email: mixedCaseEmail, role: 'admin' },
+    });
+
+    expect(res.status()).toBe(200);
+    const body = (await res.json()) as UpdateUserResponse;
+    expect(Object.keys(body)).toEqual(['user']);
+    expect(Object.keys(body.user).sort()).toEqual(PUBLIC_USER_KEYS);
+    expect(body.user).toMatchObject({
+      id: user.id,
+      name: renamed.name,
+      email: mixedCaseEmail.toLowerCase(),
+      role: 'admin',
+      createdAt: user.createdAt,
+    });
+    expect(body.user.updatedAt).toMatch(ISO_DATE);
+    expect(new Date(body.user.updatedAt).toISOString()).toBe(body.user.updatedAt);
+
+    const list = (await (await adminRequest.get('/api/users')).json()) as ListUsersResponse;
+    expect(list.users).toContainEqual(body.user);
+  });
+
+  test('keeping the own unchanged email is not a conflict', async ({ adminRequest }) => {
+    const user = await createUser(adminRequest, 'api-same-email');
+
+    const res = await adminRequest.patch(`/api/users/${user.id}`, {
+      data: { name: user.name, email: user.email.toUpperCase(), role: 'agent' },
+    });
+
+    expect(res.status()).toBe(200);
+  });
+
+  test('with a password, the old one stops working and the new one signs in', async ({
+    adminRequest,
+    playwright,
+  }) => {
+    const user = await createUser(adminRequest, 'api-password');
+    const newPassword = `new-${Date.now()}`;
+
+    const res = await adminRequest.patch(`/api/users/${user.id}`, {
+      data: { name: user.name, email: user.email, role: 'agent', password: newPassword },
+    });
+
+    expect(res.status()).toBe(200);
+    expect(await signInStatus(playwright, { email: user.email, password: user.password })).toBe(
+      401,
+    );
+    expect(await signInStatus(playwright, { email: user.email, password: newPassword })).toBe(200);
+  });
+
+  for (const [label, password] of [
+    ['a blank password', ''],
+    ['no password', undefined],
+  ] as const) {
+    test(`with ${label} keeps the current password`, async ({ adminRequest, playwright }) => {
+      const user = await createUser(adminRequest, 'api-keep-password');
+
+      const res = await adminRequest.patch(`/api/users/${user.id}`, {
+        data: { name: `${user.name} kept`, email: user.email, role: 'agent', password },
+      });
+
+      expect(res.status()).toBe(200);
+      expect(await signInStatus(playwright, { email: user.email, password: user.password })).toBe(
+        200,
+      );
+    });
+  }
+
+  test("a password change revokes the user's existing sessions", async ({
+    adminRequest,
+    playwright,
+  }) => {
+    const user = await createUser(adminRequest, 'api-revoke');
+    const userRequest = await playwright.request.newContext({ baseURL: WEB_URL });
+    await apiStorageState(userRequest, user);
+    const before = await userRequest.get('/api/auth/get-session');
+    expect((await before.json())?.user.email).toBe(user.email);
+
+    const res = await adminRequest.patch(`/api/users/${user.id}`, {
+      data: { name: user.name, email: user.email, role: 'agent', password: `new-${Date.now()}` },
+    });
+    expect(res.status()).toBe(200);
+
+    const after = await userRequest.get('/api/auth/get-session');
+    expect(after.status()).toBe(200);
+    expect(await after.json()).toBeNull();
+    await userRequest.dispose();
+  });
+
+  test('without a password change the user stays signed in', async ({
+    adminRequest,
+    playwright,
+  }) => {
+    const user = await createUser(adminRequest, 'api-no-revoke');
+    const userRequest = await playwright.request.newContext({ baseURL: WEB_URL });
+    await apiStorageState(userRequest, user);
+
+    const res = await adminRequest.patch(`/api/users/${user.id}`, {
+      data: { name: `${user.name} renamed`, email: user.email, role: 'agent' },
+    });
+    expect(res.status()).toBe(200);
+
+    const session = await userRequest.get('/api/auth/get-session');
+    expect((await session.json())?.user.name).toBe(`${user.name} renamed`);
+    await userRequest.dispose();
+  });
+
+  test('with an invalid body returns 400 with details per field', async ({ adminRequest }) => {
+    const user = await createUser(adminRequest, 'api-edit-invalid');
+
+    const res = await adminRequest.patch(`/api/users/${user.id}`, {
+      data: { name: '  ab  ', email: 'not-an-email', role: 'owner', password: 'short' },
+    });
+
+    expect(res.status()).toBe(400);
+    const body = (await res.json()) as { error: string; details: { path: string[] }[] };
+    expect(body.error).toBe('Validation failed');
+    expect(body.details.map((issue) => issue.path.join('.')).sort()).toEqual([
+      'email',
+      'name',
+      'password',
+      'role',
+    ]);
+  });
+
+  test('with an unknown id returns 404', async ({ adminRequest }) => {
+    const res = await adminRequest.patch(`/api/users/does-not-exist-${Date.now()}`, {
+      data: { name: 'Nobody Here', email: newUser('api-404').email, role: 'agent' },
+    });
+
+    expect(res.status()).toBe(404);
+    expect(await res.json()).toMatchObject({ error: 'User not found' });
+  });
+
+  test("with another user's email returns 409, regardless of case", async ({ adminRequest }) => {
+    const user = await createUser(adminRequest, 'api-edit-dup');
+
+    const res = await adminRequest.patch(`/api/users/${user.id}`, {
+      data: { name: user.name, email: agent.email.toUpperCase(), role: 'agent' },
+    });
+
+    expect(res.status()).toBe(409);
+    expect(await res.json()).toMatchObject({ error: 'A user with this email already exists' });
+  });
+
+  test('an admin removing their own admin role returns 400 and changes nothing', async ({
+    adminRequest,
+  }) => {
+    const session = await (await adminRequest.get('/api/auth/get-session')).json();
+    const adminId = session.user.id as string;
+
+    const res = await adminRequest.patch(`/api/users/${adminId}`, {
+      data: { name: seededAdmin.name, email: seededAdmin.email, role: 'agent' },
+    });
+
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "You can't remove your own admin role" });
+    const list = (await (await adminRequest.get('/api/users')).json()) as ListUsersResponse;
+    expect(list.users).toContainEqual(
+      expect.objectContaining({ id: adminId, email: seededAdmin.email, role: 'admin' }),
+    );
+  });
+
+  test('without a session returns 401', async ({ request }) => {
+    const res = await request.patch('/api/users/any-id', {
+      data: { name: 'Anon User', email: newUser('api-edit-anon').email, role: 'agent' },
+      headers: ORIGIN_HEADER,
+    });
+
+    expect(res.status()).toBe(401);
+  });
+
+  test('as agent returns 403', async ({ adminRequest, playwright }) => {
+    const user = await createUser(adminRequest, 'api-edit-agent');
+    const request = await playwright.request.newContext({
+      baseURL: WEB_URL,
+      extraHTTPHeaders: ORIGIN_HEADER,
+    });
+    await apiStorageState(request, agent);
+
+    const res = await request.patch(`/api/users/${user.id}`, {
+      data: { name: 'Hijacked Name', email: user.email, role: 'admin' },
+    });
 
     expect(res.status()).toBe(403);
     await request.dispose();

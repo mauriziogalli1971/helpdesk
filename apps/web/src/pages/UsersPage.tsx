@@ -3,6 +3,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CreateUserDialog } from '@/components/CreateUserDialog';
+import { EditUserDialog } from '@/components/EditUserDialog';
 import { LoadingStatus } from '@/components/PageSkeleton';
 import {
   Table,
@@ -22,7 +23,10 @@ const roleLabel: Record<Role, string> = {
 
 const SKELETON_ROWS = 3;
 
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
 
 export function UsersPage() {
   const { data, isPending, isError, error } = useUsers();
@@ -48,6 +52,10 @@ export function UsersPage() {
               <TableHead>Email</TableHead>
               <TableHead>Role</TableHead>
               <TableHead>Created</TableHead>
+              <TableHead>Updated</TableHead>
+              <TableHead className="text-right">
+                <span className="sr-only">Actions</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -64,13 +72,19 @@ export function UsersPage() {
                     <Skeleton className="h-5 w-14 rounded-full" />
                   </TableCell>
                   <TableCell>
-                    <Skeleton className="h-4 w-24" />
+                    <Skeleton className="h-4 w-36" />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton className="h-4 w-36" />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton className="ml-auto h-7 w-16" />
                   </TableCell>
                 </TableRow>
               ))
             ) : data.users.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={4} className="text-muted-foreground">
+                <TableCell colSpan={6} className="text-muted-foreground">
                   No users yet.
                 </TableCell>
               </TableRow>
@@ -86,8 +100,16 @@ export function UsersPage() {
                   </TableCell>
                   <TableCell>
                     <time dateTime={user.createdAt}>
-                      {dateFormat.format(new Date(user.createdAt))}
+                      {dateTimeFormat.format(new Date(user.createdAt))}
                     </time>
+                  </TableCell>
+                  <TableCell>
+                    <time dateTime={user.updatedAt}>
+                      {dateTimeFormat.format(new Date(user.updatedAt))}
+                    </time>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <EditUserDialog user={user} />
                   </TableCell>
                 </TableRow>
               ))

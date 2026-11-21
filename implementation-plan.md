@@ -65,11 +65,11 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 
 - [x] 4.1 `GET /api/users` (admin) — list agents with categories and status _(lists all users with role; add categories and status once they exist)_
 - [x] 4.2 `POST /api/users` (admin) — create agent with password and categories _(name/email/password, role `agent`; add categories once they exist)_
-- [ ] 4.3 `PATCH /api/users/:id` (admin) — update name, categories, active flag
+- [x] 4.3 `PATCH /api/users/:id` (admin) — update name, categories, active flag _(name/email/role/optional password; a new password revokes the user's sessions; admins can't demote themselves; add categories and active flag once they exist)_
 - [ ] 4.4 Deactivation deletes the user's sessions
 - [ ] 4.5 `DELETE /api/users/:id` (admin) — delete agent + sessions (open tickets reassigned in Phase 9)
 - [x] 4.6 Frontend: users page with table
-- [ ] 4.7 Frontend: create/edit agent dialog with category multi-select _(create dialog done: `CreateUserDialog`; edit + categories pending)_
+- [ ] 4.7 Frontend: create/edit agent dialog with category multi-select _(create dialog `CreateUserDialog` and edit dialog `EditUserDialog` done; categories pending)_
 - [ ] 4.8 Frontend: deactivate/delete actions with confirmation
 - [x] 4.9 Role-based navigation (users page visible to admin only)
 - [ ] 4.10 Tests for user endpoints and authorization

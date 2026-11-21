@@ -1,5 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CreateUserInput, CreateUserResponse, ListUsersResponse } from '@ticket/shared';
+import type {
+  CreateUserInput,
+  CreateUserResponse,
+  ListUsersResponse,
+  UpdateUserInput,
+  UpdateUserResponse,
+} from '@ticket/shared';
 import { apiFetch } from '@/lib/api';
 
 const usersKey = ['users'] as const;
@@ -17,6 +23,19 @@ export function useCreateUser() {
     mutationFn: (input: CreateUserInput) =>
       apiFetch<CreateUserResponse>('/users', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: usersKey }),
+  });
+}
+
+export function useUpdateUser() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: UpdateUserInput }) =>
+      apiFetch<UpdateUserResponse>(`/users/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),
       }),

@@ -1,5 +1,6 @@
 import type { Role } from '@ticket/shared';
 import { auth } from '../auth.js';
+import { prisma } from '../db/prisma.js';
 
 export interface NewCredentialUser {
   name: string;
@@ -43,4 +44,44 @@ export async function createCredentialUser({ name, email, password, role }: NewC
 export async function userEmailExists(email: string) {
   const ctx = await auth.$context;
   return (await ctx.internalAdapter.findUserByEmail(email.toLowerCase())) !== null;
+}
+
+export interface CredentialUserChanges {
+  name: string;
+  email: string;
+  role: Role;
+  /** New password; omit to keep the current one. */
+  password?: string;
+}
+
+/**
+ * Updates a user's profile and role and, if given, their password. A new
+ * password signs the user out everywhere, except for `keepSessionId` (an admin
+ * changing their own password stays signed in on the current device).
+ */
+export async function updateCredentialUser(
+  id: string,
+  { name, email, role, password }: CredentialUserChanges,
+  { keepSessionId }: { keepSessionId?: string } = {},
+) {
+  const ctx = await auth.$context;
+  // Hash first so a hashing failure can't leave a half-applied update.
+  const hash = password ? await ctx.password.hash(password) : undefined;
+
+  const user = await ctx.internalAdapter.updateUser(id, {
+    name,
+    email: email.toLowerCase(),
+    role,
+  });
+
+  if (hash) {
+    await ctx.internalAdapter.updatePassword(id, hash);
+    if (keepSessionId) {
+      await prisma.session.deleteMany({ where: { userId: id, NOT: { id: keepSessionId } } });
+    } else {
+      await ctx.internalAdapter.deleteUserSessions(id);
+    }
+  }
+
+  return user;
 }

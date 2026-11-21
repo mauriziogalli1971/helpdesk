@@ -11,6 +11,7 @@ const created: CreateUserResponse = {
     email: 'carla@example.com',
     role: Role.Agent,
     createdAt: '2026-11-21T09:00:00.000Z',
+    updatedAt: '2026-11-21T09:00:00.000Z',
   },
 };
 
