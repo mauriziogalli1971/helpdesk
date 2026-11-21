@@ -4,6 +4,7 @@ import {
   Role,
   updateUserSchema,
   type CreateUserResponse,
+  type DeleteUserResponse,
   type ListUsersResponse,
   type UpdateUserResponse,
   type UserSummary,
@@ -12,7 +13,12 @@ import { prisma } from '../db/prisma.js';
 import { HttpError } from '../errors.js';
 import { requireAuth } from '../middleware/require-auth.js';
 import { requireRole } from '../middleware/require-role.js';
-import { createCredentialUser, updateCredentialUser, userEmailExists } from '../services/users.js';
+import {
+  createCredentialUser,
+  softDeleteUser,
+  updateCredentialUser,
+  userEmailExists,
+} from '../services/users.js';
 
 export const usersRouter = Router();
 
@@ -27,6 +33,7 @@ const userSummarySelect = {
   role: true,
   createdAt: true,
   updatedAt: true,
+  deletedAt: true,
 } as const;
 
 interface UserRow {
@@ -36,6 +43,7 @@ interface UserRow {
   role: string;
   createdAt: Date;
   updatedAt: Date;
+  deletedAt: Date | null;
 }
 
 const toUserSummary = (user: UserRow): UserSummary => ({
@@ -45,12 +53,14 @@ const toUserSummary = (user: UserRow): UserSummary => ({
   role: user.role as Role,
   createdAt: user.createdAt.toISOString(),
   updatedAt: user.updatedAt.toISOString(),
+  deletedAt: user.deletedAt?.toISOString() ?? null,
 });
 
 usersRouter.get('/', async (_req, res) => {
   const users = await prisma.user.findMany({
     select: userSummarySelect,
-    orderBy: [{ role: 'asc' }, { name: 'asc' }],
+    // Active users first, then deleted ones.
+    orderBy: [{ deletedAt: { sort: 'asc', nulls: 'first' } }, { role: 'asc' }, { name: 'asc' }],
   });
 
   const body: ListUsersResponse = { users: users.map(toUserSummary) };
@@ -77,7 +87,9 @@ usersRouter.post('/', async (req, res) => {
     throw err;
   }
 
-  const body: CreateUserResponse = { user: toUserSummary({ ...user, role: Role.Agent }) };
+  const body: CreateUserResponse = {
+    user: toUserSummary({ ...user, role: Role.Agent, deletedAt: null }),
+  };
   res.status(201).json(body);
 });
 
@@ -88,8 +100,12 @@ usersRouter.patch('/:id', async (req, res) => {
   const current = res.locals.auth;
   const isSelf = current.user.id === id;
 
-  const existing = await prisma.user.findUnique({ where: { id }, select: { email: true } });
+  const existing = await prisma.user.findUnique({
+    where: { id },
+    select: { email: true, deletedAt: true },
+  });
   if (!existing) throw new HttpError(404, 'User not found');
+  if (existing.deletedAt) throw new HttpError(409, "Deleted users can't be edited");
 
   // There must always be an admin left to manage users.
   if (isSelf && input.role !== Role.Admin) {
@@ -112,5 +128,25 @@ usersRouter.patch('/:id', async (req, res) => {
 
   const user = await prisma.user.findUniqueOrThrow({ where: { id }, select: userSummarySelect });
   const body: UpdateUserResponse = { user: toUserSummary(user) };
+  res.json(body);
+});
+
+// Soft-deletes an agent: the row is kept (deletedAt set) and their sessions are revoked.
+usersRouter.delete('/:id', async (req, res) => {
+  const { id } = req.params;
+
+  const existing = await prisma.user.findUnique({
+    where: { id },
+    select: { role: true, deletedAt: true },
+  });
+  if (!existing) throw new HttpError(404, 'User not found');
+  // Also covers an admin deleting themselves.
+  if (existing.role === Role.Admin) throw new HttpError(400, "Admins can't be deleted");
+  if (existing.deletedAt) throw new HttpError(409, 'User is already deleted');
+
+  await softDeleteUser(id);
+
+  const user = await prisma.user.findUniqueOrThrow({ where: { id }, select: userSummarySelect });
+  const body: DeleteUserResponse = { user: toUserSummary(user) };
   res.json(body);
 });

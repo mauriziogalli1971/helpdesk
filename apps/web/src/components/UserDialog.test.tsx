@@ -17,6 +17,7 @@ const bob: UserSummary = {
   role: Role.Agent,
   createdAt: '2026-03-02T08:30:00.000Z',
   updatedAt: '2026-03-02T08:30:00.000Z',
+  deletedAt: null,
 };
 
 const created: CreateUserResponse = {
@@ -27,6 +28,7 @@ const created: CreateUserResponse = {
     role: Role.Agent,
     createdAt: '2026-11-21T09:00:00.000Z',
     updatedAt: '2026-11-21T09:00:00.000Z',
+    deletedAt: null,
   },
 };
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { Role, type ListUsersResponse } from '@ticket/shared';
+import { Role, type ListUsersResponse, type UserSummary } from '@ticket/shared';
 import { renderWithQueryClient } from '@/test/render';
 import { UsersPage } from './UsersPage';
 
@@ -12,6 +12,7 @@ const users: ListUsersResponse['users'] = [
     role: Role.Admin,
     createdAt: '2026-01-15T10:00:00.000Z',
     updatedAt: '2026-02-20T11:00:00.000Z',
+    deletedAt: null,
   },
   {
     id: 'u2',
@@ -20,8 +21,19 @@ const users: ListUsersResponse['users'] = [
     role: Role.Agent,
     createdAt: '2026-03-02T08:30:00.000Z',
     updatedAt: '2026-04-10T16:45:00.000Z',
+    deletedAt: null,
   },
 ];
+
+const deletedAgent: UserSummary = {
+  id: 'u3',
+  name: 'Dan Deleted',
+  email: 'dan@example.com',
+  role: Role.Agent,
+  createdAt: '2026-05-01T09:00:00.000Z',
+  updatedAt: '2026-06-01T09:00:00.000Z',
+  deletedAt: '2026-06-01T09:00:00.000Z',
+};
 
 const formatDateTime = (iso: string) =>
   new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
@@ -92,7 +104,8 @@ describe('UsersPage', () => {
         user.role === Role.Admin ? 'Admin' : 'Agent',
         formatDateTime(user.createdAt),
         formatDateTime(user.updatedAt),
-        'Edit',
+        // Admins can't be deleted: no Delete button.
+        user.role === Role.Admin ? 'Edit' : 'EditDelete',
       ]),
     );
 
@@ -150,6 +163,72 @@ describe('UsersPage', () => {
     expect(within(dialog).getByLabelText('Name')).toHaveValue('Bob Agent');
     expect(within(dialog).getByLabelText('Email')).toHaveValue('bob@example.com');
     expect(within(dialog).getByLabelText('Role')).toHaveTextContent('Agent');
+  });
+
+  it('hides deleted users until "Show deleted users" is checked', async () => {
+    mockFetch(json({ users: [...users, deletedAgent] }));
+
+    renderWithQueryClient(<UsersPage />);
+
+    await screen.findByText('ada@example.com');
+    const toggle = screen.getByRole('checkbox', { name: 'Show deleted users' });
+    expect(toggle).not.toBeChecked();
+    expect(screen.queryByText('dan@example.com')).not.toBeInTheDocument();
+    expect(getBodyRows()).toHaveLength(users.length);
+
+    fireEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(await screen.findByText('dan@example.com')).toBeInTheDocument();
+    expect(getBodyRows()).toHaveLength(users.length + 1);
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.queryByText('dan@example.com')).not.toBeInTheDocument());
+  });
+
+  it('says there are no active users when every user is deleted and hidden', async () => {
+    mockFetch(json({ users: [deletedAgent] }));
+
+    renderWithQueryClient(<UsersPage />);
+
+    expect(await screen.findByRole('cell', { name: 'No active users.' })).toBeInTheDocument();
+  });
+
+  it('shows Delete only for active agents', async () => {
+    mockFetch(json({ users: [...users, deletedAgent] }));
+
+    renderWithQueryClient(<UsersPage />);
+
+    await screen.findByText('ada@example.com');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show deleted users' }));
+    await screen.findByText('dan@example.com');
+    expect(screen.getByRole('button', { name: 'Delete Bob Agent' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete Ada Admin' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete Dan Deleted' })).not.toBeInTheDocument();
+  });
+
+  it('marks deleted users with a badge and no actions', async () => {
+    mockFetch(json({ users: [...users, deletedAgent] }));
+
+    renderWithQueryClient(<UsersPage />);
+    await screen.findByText('ada@example.com');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show deleted users' }));
+
+    const row = (await screen.findByText('dan@example.com')).closest('tr')!;
+    expect(within(row).getByText('Deleted')).toBeInTheDocument();
+    expect(within(row).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit Dan Deleted' })).not.toBeInTheDocument();
+  });
+
+  it("opens the delete confirmation for the row's user", async () => {
+    mockFetch(json({ users }));
+    renderWithQueryClient(<UsersPage />);
+    await screen.findByText('bob@example.com');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Bob Agent' }));
+
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete user' });
+    expect(dialog).toHaveTextContent('Bob Agent will be signed out');
+    expect(within(dialog).getByRole('button', { name: 'Delete user' })).toBeDisabled();
   });
 
   it('shows an empty state when there are no users', async () => {

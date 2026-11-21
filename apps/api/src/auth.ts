@@ -1,5 +1,6 @@
 import { betterAuth } from 'better-auth';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
+import { APIError } from 'better-auth/api';
 import { ROLES, Role } from '@ticket/shared';
 import { prisma } from './db/prisma.js';
 import { env, isProduction } from './env.js';
@@ -16,6 +17,29 @@ export const auth = betterAuth({
         required: false,
         defaultValue: Role.Agent,
         input: false, // server-owned: clients can never set their own role
+      },
+      // Soft delete: null = active. Set by admins via DELETE /api/users/:id.
+      deletedAt: {
+        type: 'date',
+        required: false,
+        input: false,
+      },
+    },
+  },
+  databaseHooks: {
+    session: {
+      create: {
+        // Deleted users can't sign in. Same message as a wrong password, so
+        // the response doesn't reveal that the account exists.
+        before: async (session) => {
+          const user = await prisma.user.findUnique({
+            where: { id: session.userId },
+            select: { deletedAt: true },
+          });
+          if (user?.deletedAt) {
+            throw new APIError('UNAUTHORIZED', { message: 'Invalid email or password' });
+          }
+        },
       },
     },
   },

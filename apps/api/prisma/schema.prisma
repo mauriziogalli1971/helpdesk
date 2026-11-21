@@ -31,6 +31,9 @@ model User {
   // Hand-edited: Better Auth generates this as String; re-apply after `auth generate`.
   role          Role      @default(agent)
 
+  // Soft delete (null = active); declared in auth.ts additionalFields.
+  deletedAt     DateTime?
+
   @@unique([email])
   @@map("user")
 }

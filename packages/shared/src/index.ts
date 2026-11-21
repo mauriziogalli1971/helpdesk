@@ -27,6 +27,8 @@ export interface UserSummary {
   createdAt: string;
   /** ISO 8601 timestamp of the last change. */
   updatedAt: string;
+  /** ISO 8601 timestamp of the soft delete; null while the user is active. */
+  deletedAt: string | null;
 }
 
 export interface ListUsersResponse {
@@ -80,5 +82,10 @@ export const updateUserSchema = z.object({
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
 
 export interface UpdateUserResponse {
+  user: UserSummary;
+}
+
+/** Response of `DELETE /api/users/:id` (soft delete). */
+export interface DeleteUserResponse {
   user: UserSummary;
 }

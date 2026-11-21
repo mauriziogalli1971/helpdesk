@@ -85,3 +85,13 @@ export async function updateCredentialUser(
 
   return user;
 }
+
+/**
+ * Soft-deletes a user: the row is kept with `deletedAt` set, and every session
+ * is revoked. Sign-in is then refused by the session hook in auth.ts.
+ */
+export async function softDeleteUser(id: string) {
+  const ctx = await auth.$context;
+  await ctx.internalAdapter.updateUser(id, { deletedAt: new Date() });
+  await ctx.internalAdapter.deleteUserSessions(id);
+}

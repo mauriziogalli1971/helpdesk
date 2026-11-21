@@ -1,5 +1,6 @@
 import type {
   CreateUserResponse,
+  DeleteUserResponse,
   ListUsersResponse,
   UpdateUserResponse,
   UserSummary,
@@ -19,13 +20,26 @@ import {
 } from './fixtures.js';
 
 // Seed names from apps/api/prisma/seed.ts. Better Auth stores emails lowercased.
-const seededAdmin = { name: 'Admin', email: admin.email.toLowerCase(), role: 'Admin' };
-const seededAgent = { name: 'Agent', email: agent.email.toLowerCase(), role: 'Agent' };
+// `actions` is the Actions cell text: admins can't be deleted, so they only get Edit.
+// Never delete these two: other specs sign in as them.
+const seededAdmin = {
+  name: 'Admin',
+  email: admin.email.toLowerCase(),
+  role: 'Admin',
+  actions: 'Edit',
+};
+const seededAgent = {
+  name: 'Agent',
+  email: agent.email.toLowerCase(),
+  role: 'Agent',
+  actions: 'EditDelete',
+};
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 const PUBLIC_USER_KEYS: (keyof UserSummary)[] = [
   'createdAt',
+  'deletedAt',
   'email',
   'id',
   'name',
@@ -97,6 +111,27 @@ async function openEditUserDialog(page: Page, name: string) {
   return dialog;
 }
 
+/** Opens the "Delete user" confirmation for the row of `name` on /users and returns it. */
+async function openDeleteUserDialog(page: Page, name: string) {
+  await page.goto('/users');
+  await page.getByRole('button', { name: `Delete ${name}`, exact: true }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Delete user' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** Soft-deletes a user through the API (as admin) and returns the response body. */
+async function deleteUser(adminRequest: APIRequestContext, id: string) {
+  const res = await adminRequest.delete(`/api/users/${id}`);
+  expect(res.status(), `delete ${id}`).toBe(200);
+  return (await res.json()) as DeleteUserResponse;
+}
+
+/** The /users table row that contains `email`. */
+function userRow(page: Page, email: string) {
+  return page.getByRole('table', { name: 'Users' }).getByRole('row').filter({ hasText: email });
+}
+
 // Agent redirect away from /users (UI) is covered in auth-roles.spec.ts.
 
 test.describe('Users page (admin)', () => {
@@ -123,7 +158,7 @@ test.describe('Users page (admin)', () => {
         user.role,
         /\S/,
         /\S/,
-        'Edit',
+        user.actions,
       ]);
       const times = row.locator('time');
       await expect(times).toHaveCount(2);
@@ -221,16 +256,32 @@ test.describe('GET /api/users', () => {
       expect(user.createdAt).toMatch(ISO_DATE);
       expect(new Date(user.createdAt).toISOString()).toBe(user.createdAt);
       expect(user.updatedAt).toMatch(ISO_DATE);
+      // Other tests may have soft-deleted users: deletedAt is null or an ISO date.
+      if (user.deletedAt !== null) expect(user.deletedAt).toMatch(ISO_DATE);
     }
 
     expect(body.users).toContainEqual(
-      expect.objectContaining({ name: 'Admin', email: seededAdmin.email, role: 'admin' }),
+      expect.objectContaining({
+        name: 'Admin',
+        email: seededAdmin.email,
+        role: 'admin',
+        deletedAt: null,
+      }),
     );
     expect(body.users).toContainEqual(
-      expect.objectContaining({ name: 'Agent', email: seededAgent.email, role: 'agent' }),
+      expect.objectContaining({
+        name: 'Agent',
+        email: seededAgent.email,
+        role: 'agent',
+        deletedAt: null,
+      }),
     );
 
-    const roles = body.users.map((u) => String(u.role));
+    // Deleted users come after all active ones; among active users, admins come first.
+    const states = body.users.map((u) => (u.deletedAt === null ? 'active' : 'deleted'));
+    const deletedFrom = states.includes('deleted') ? states.indexOf('deleted') : states.length;
+    expect(states.slice(deletedFrom)).not.toContain('active');
+    const roles = body.users.slice(0, deletedFrom).map((u) => String(u.role));
     expect(roles.lastIndexOf('admin')).toBeLessThan(roles.indexOf('agent'));
   });
 
@@ -270,7 +321,7 @@ test.describe('Create user (admin UI)', () => {
       'Agent',
       /\S/,
       /\S/,
-      'Edit',
+      'EditDelete',
     ]);
   });
 
@@ -354,6 +405,7 @@ test.describe('POST /api/users', () => {
       name: user.name,
       email: mixedCaseEmail.toLowerCase(),
       role: 'agent',
+      deletedAt: null,
     });
     expect(body.user.id).toEqual(expect.any(String));
     expect(body.user.createdAt).toMatch(ISO_DATE);
@@ -503,6 +555,7 @@ test.describe('PATCH /api/users/:id', () => {
       email: mixedCaseEmail.toLowerCase(),
       role: 'admin',
       createdAt: user.createdAt,
+      deletedAt: null,
     });
     expect(body.user.updatedAt).toMatch(ISO_DATE);
     expect(new Date(body.user.updatedAt).toISOString()).toBe(body.user.updatedAt);
@@ -675,5 +728,286 @@ test.describe('PATCH /api/users/:id', () => {
 
     expect(res.status()).toBe(403);
     await request.dispose();
+  });
+});
+
+test.describe('Delete user (admin UI)', () => {
+  test('only active agents have a Delete button, admins do not', async ({ adminPage }) => {
+    await adminPage.goto('/users');
+
+    const adminRow = userRow(adminPage, seededAdmin.email);
+    await expect(adminRow.getByRole('button', { name: `Edit ${seededAdmin.name}` })).toBeVisible();
+    await expect(adminRow.getByRole('button', { name: /^Delete/ })).toHaveCount(0);
+
+    // Only check it exists: the seeded agent must never be deleted.
+    await expect(
+      userRow(adminPage, seededAgent.email).getByRole('button', {
+        name: `Delete ${seededAgent.name}`,
+        exact: true,
+      }),
+    ).toBeVisible();
+  });
+
+  test('requires the exact name, then removes the row from the table', async ({
+    adminPage,
+    adminRequest,
+  }) => {
+    const user = await createUser(adminRequest, 'ui-delete');
+    const dialog = await openDeleteUserDialog(adminPage, user.name);
+    const input = dialog.getByLabel("Type the user's name to confirm", { exact: true });
+    const confirm = dialog.getByRole('button', { name: 'Delete user' });
+
+    await expect(dialog).toHaveAccessibleDescription(
+      `${user.name} will be signed out and can no longer sign in. Their record is kept. ` +
+        `Type ${user.name} to confirm.`,
+    );
+    await expect(input).toHaveValue('');
+    await expect(confirm).toBeDisabled();
+    await input.fill(user.name.slice(0, -1));
+    await expect(confirm).toBeDisabled();
+    await input.fill(user.name.toLowerCase());
+    await expect(confirm).toBeDisabled();
+    await input.fill(user.name);
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
+
+    await expect(dialog).toBeHidden();
+    // Deleted users are hidden by default.
+    await expect(userRow(adminPage, user.email)).toHaveCount(0);
+  });
+
+  test('"Show deleted users" toggles deleted rows, shown without actions', async ({
+    adminPage,
+    adminRequest,
+  }) => {
+    const user = await createUser(adminRequest, 'ui-show-deleted');
+    await deleteUser(adminRequest, user.id);
+    await adminPage.goto('/users');
+    const showDeleted = adminPage.getByRole('checkbox', { name: 'Show deleted users' });
+    const row = userRow(adminPage, user.email);
+
+    // Wait for the list before asserting the deleted row is absent.
+    await expect(userRow(adminPage, seededAdmin.email)).toBeVisible();
+    await expect(showDeleted).not.toBeChecked();
+    await expect(row).toHaveCount(0);
+
+    await showDeleted.check();
+    await expect(showDeleted).toBeChecked();
+    await expect(row.getByRole('cell')).toHaveText([
+      `${user.name}Deleted`,
+      user.email,
+      'Agent',
+      /\S/,
+      /\S/,
+      '',
+    ]);
+    await expect(row.getByRole('button')).toHaveCount(0);
+
+    await showDeleted.uncheck();
+    await expect(showDeleted).not.toBeChecked();
+    await expect(row).toHaveCount(0);
+  });
+
+  test('Cancel closes the dialog and keeps the user active', async ({
+    adminPage,
+    adminRequest,
+  }) => {
+    const user = await createUser(adminRequest, 'ui-delete-cancel');
+    const dialog = await openDeleteUserDialog(adminPage, user.name);
+
+    await dialog.getByLabel("Type the user's name to confirm", { exact: true }).fill(user.name);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+    await expect(dialog).toBeHidden();
+    const row = userRow(adminPage, user.email);
+    await expect(row.getByRole('cell').first()).toHaveText(user.name);
+    await expect(row.getByRole('button', { name: `Delete ${user.name}` })).toBeVisible();
+  });
+
+  test('shows the server error in the dialog and keeps it open', async ({
+    adminPage,
+    adminRequest,
+  }) => {
+    const user = await createUser(adminRequest, 'ui-delete-error');
+    const dialog = await openDeleteUserDialog(adminPage, user.name);
+    // Deleted elsewhere while the dialog is open: the API answers 409.
+    await deleteUser(adminRequest, user.id);
+
+    await dialog.getByLabel("Type the user's name to confirm", { exact: true }).fill(user.name);
+    await dialog.getByRole('button', { name: 'Delete user' }).click();
+
+    await expect(dialog.getByRole('alert')).toHaveText('User is already deleted');
+    await expect(dialog).toBeVisible();
+  });
+
+  test('a deleted user sees "Invalid email or password" on the login page', async ({
+    adminRequest,
+    page,
+  }) => {
+    const user = await createUser(adminRequest, 'ui-deleted-login');
+    await deleteUser(adminRequest, user.id);
+
+    // `page` is a separate, signed-out browser context.
+    await page.goto('/login');
+    await submitLogin(page, user);
+
+    await expect(page.getByRole('alert')).toHaveText('Invalid email or password');
+    await expect(page).toHaveURL('/login');
+  });
+});
+
+test.describe('DELETE /api/users/:id', () => {
+  test('as admin soft-deletes an agent and lists it after the active users', async ({
+    adminRequest,
+  }) => {
+    const user = await createUser(adminRequest, 'api-delete');
+
+    const res = await adminRequest.delete(`/api/users/${user.id}`);
+
+    expect(res.status()).toBe(200);
+    const body = (await res.json()) as DeleteUserResponse;
+    expect(Object.keys(body)).toEqual(['user']);
+    expect(Object.keys(body.user).sort()).toEqual(PUBLIC_USER_KEYS);
+    expect(body.user).toMatchObject({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: 'agent',
+      createdAt: user.createdAt,
+    });
+    expect(body.user.deletedAt).toMatch(ISO_DATE);
+    expect(new Date(body.user.deletedAt!).toISOString()).toBe(body.user.deletedAt);
+
+    const { users } = (await (await adminRequest.get('/api/users')).json()) as ListUsersResponse;
+    expect(users).toContainEqual(body.user);
+    const index = users.findIndex((u) => u.id === user.id);
+    const lastActive = users.map((u) => u.deletedAt).lastIndexOf(null);
+    expect(index).toBeGreaterThan(lastActive);
+  });
+
+  test('the deleted user can no longer sign in', async ({ adminRequest, playwright }) => {
+    const user = await createUser(adminRequest, 'api-delete-signin');
+    expect(await signInStatus(playwright, user)).toBe(200);
+
+    await deleteUser(adminRequest, user.id);
+
+    expect(await signInStatus(playwright, user)).toBe(401);
+  });
+
+  test("revokes the user's existing sessions", async ({ adminRequest, playwright }) => {
+    const user = await createUser(adminRequest, 'api-delete-revoke');
+    const userRequest = await playwright.request.newContext({ baseURL: WEB_URL });
+    await apiStorageState(userRequest, user);
+    const before = await userRequest.get('/api/auth/get-session');
+    expect((await before.json())?.user.email).toBe(user.email);
+    // Signed in as an agent: authenticated, but not allowed.
+    expect((await userRequest.get('/api/users')).status()).toBe(403);
+
+    await deleteUser(adminRequest, user.id);
+
+    const after = await userRequest.get('/api/auth/get-session');
+    expect(after.status()).toBe(200);
+    expect(await after.json()).toBeNull();
+    // requireAuth now rejects the old cookie before the role check.
+    expect((await userRequest.get('/api/users')).status()).toBe(401);
+    await userRequest.dispose();
+  });
+
+  test('the own admin account returns 400', async ({ adminRequest }) => {
+    const session = await (await adminRequest.get('/api/auth/get-session')).json();
+    const adminId = session.user.id as string;
+
+    const res = await adminRequest.delete(`/api/users/${adminId}`);
+
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "Admins can't be deleted" });
+    const list = (await (await adminRequest.get('/api/users')).json()) as ListUsersResponse;
+    expect(list.users).toContainEqual(expect.objectContaining({ id: adminId, deletedAt: null }));
+  });
+
+  test('another admin returns 400', async ({ adminRequest }) => {
+    const user = await createUser(adminRequest, 'api-delete-admin');
+    const promote = await adminRequest.patch(`/api/users/${user.id}`, {
+      data: { name: user.name, email: user.email, role: 'admin' },
+    });
+    expect(promote.status()).toBe(200);
+
+    const res = await adminRequest.delete(`/api/users/${user.id}`);
+
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "Admins can't be deleted" });
+    const list = (await (await adminRequest.get('/api/users')).json()) as ListUsersResponse;
+    expect(list.users).toContainEqual(
+      expect.objectContaining({ id: user.id, role: 'admin', deletedAt: null }),
+    );
+  });
+
+  test('with an unknown id returns 404', async ({ adminRequest }) => {
+    const res = await adminRequest.delete(`/api/users/does-not-exist-${Date.now()}`);
+
+    expect(res.status()).toBe(404);
+    expect(await res.json()).toMatchObject({ error: 'User not found' });
+  });
+
+  test('an already deleted user returns 409', async ({ adminRequest }) => {
+    const user = await createUser(adminRequest, 'api-delete-twice');
+    const { user: deleted } = await deleteUser(adminRequest, user.id);
+
+    const res = await adminRequest.delete(`/api/users/${user.id}`);
+
+    expect(res.status()).toBe(409);
+    expect(await res.json()).toMatchObject({ error: 'User is already deleted' });
+    const list = (await (await adminRequest.get('/api/users')).json()) as ListUsersResponse;
+    expect(list.users).toContainEqual(deleted);
+  });
+
+  test('without a session returns 401', async ({ request }) => {
+    const res = await request.delete('/api/users/any-id', { headers: ORIGIN_HEADER });
+
+    expect(res.status()).toBe(401);
+  });
+
+  test('as agent returns 403 and deletes nothing', async ({ adminRequest, playwright }) => {
+    const user = await createUser(adminRequest, 'api-delete-agent');
+    const request = await playwright.request.newContext({
+      baseURL: WEB_URL,
+      extraHTTPHeaders: ORIGIN_HEADER,
+    });
+    await apiStorageState(request, agent);
+
+    const res = await request.delete(`/api/users/${user.id}`);
+
+    expect(res.status()).toBe(403);
+    await request.dispose();
+    const list = (await (await adminRequest.get('/api/users')).json()) as ListUsersResponse;
+    expect(list.users).toContainEqual(expect.objectContaining({ id: user.id, deletedAt: null }));
+  });
+});
+
+test.describe('Deleted users (API)', () => {
+  test('PATCH returns 409', async ({ adminRequest }) => {
+    const user = await createUser(adminRequest, 'api-deleted-patch');
+    await deleteUser(adminRequest, user.id);
+
+    const res = await adminRequest.patch(`/api/users/${user.id}`, {
+      data: { name: `${user.name} renamed`, email: user.email, role: 'agent' },
+    });
+
+    expect(res.status()).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "Deleted users can't be edited" });
+  });
+
+  test('POST /api/users with their email still returns 409', async ({ adminRequest }) => {
+    const user = await createUser(adminRequest, 'api-deleted-email');
+    await deleteUser(adminRequest, user.id);
+
+    for (const email of [user.email, user.email.toUpperCase()]) {
+      const res = await adminRequest.post('/api/users', {
+        data: { name: 'Reused Email', email, password: 'password123' },
+      });
+
+      expect(res.status(), email).toBe(409);
+      expect(await res.json()).toMatchObject({ error: 'A user with this email already exists' });
+    }
   });
 });

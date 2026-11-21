@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   CreateUserInput,
   CreateUserResponse,
+  DeleteUserResponse,
   ListUsersResponse,
   UpdateUserInput,
   UpdateUserResponse,
@@ -39,6 +40,16 @@ export function useUpdateUser() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),
       }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: usersKey }),
+  });
+}
+
+/** Soft-deletes a user (admins can't be deleted; the API rejects them). */
+export function useDeleteUser() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<DeleteUserResponse>(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: usersKey }),
   });
 }

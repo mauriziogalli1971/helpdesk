@@ -49,7 +49,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [x] 3.5 `requireAuth` middleware (session in `res.locals.auth`)
 - [x] 3.6 Disable public sign-up (`disableSignUp`)
 - [x] 3.7a `role` user field (server-owned) + `requireRole` middleware
-- [ ] 3.7b `active` user field; `requireAuth` rejects inactive users
+- [ ] 3.7b `active` user field; `requireAuth` rejects inactive users _(deleted users (`deletedAt`) are already rejected at sign-in and by `requireAuth`; a separate deactivation flag is pending)_
 - [ ] 3.8 Origin-check middleware for non-auth mutating requests (CSRF), `helmet`
 - [x] 3.9 Better Auth rate limiting on sign-in (production only; proxy IP config in 13.5a)
 - [x] 3.10 Seed script: create initial admin from env vars (idempotent)
@@ -67,7 +67,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [x] 4.2 `POST /api/users` (admin) — create agent with password and categories _(name/email/password, role `agent`; add categories once they exist)_
 - [x] 4.3 `PATCH /api/users/:id` (admin) — update name, categories, active flag _(name/email/role/optional password; a new password revokes the user's sessions; admins can't demote themselves; add categories and active flag once they exist)_
 - [ ] 4.4 Deactivation deletes the user's sessions
-- [ ] 4.5 `DELETE /api/users/:id` (admin) — delete agent + sessions (open tickets reassigned in Phase 9)
+- [x] 4.5 `DELETE /api/users/:id` (admin) — delete agent + sessions (open tickets reassigned in Phase 9) _(soft delete via `user.deletedAt`; sessions revoked, sign-in refused; admins can't be deleted; UI: `DeleteUserDialog` with type-the-name confirmation; ticket reassignment still Phase 9)_
 - [x] 4.6 Frontend: users page with table
 - [ ] 4.7 Frontend: create/edit agent dialog with category multi-select _(create + edit done in `UserDialog`; categories pending)_
 - [ ] 4.8 Frontend: deactivate/delete actions with confirmation
