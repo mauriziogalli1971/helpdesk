@@ -3,6 +3,7 @@ import { Role } from '@ticket/shared';
 import { z } from 'zod';
 import { auth } from '../src/auth.js';
 import { prisma } from '../src/db/prisma.js';
+import { createCredentialUser } from '../src/services/users.js';
 
 // Creates the initial admin user and, optionally, an agent user (used by E2E
 // and local testing). Safe to run repeatedly: existing users keep their
@@ -39,16 +40,7 @@ async function upsertUser(email: string, password: string, role: Role, name: str
     return;
   }
 
-  const user = await ctx.internalAdapter.createUser(
-    { email, name, emailVerified: true, role },
-    { method: 'admin' },
-  );
-  await ctx.internalAdapter.linkAccount({
-    providerId: 'credential',
-    accountId: user.id,
-    userId: user.id,
-    password: await ctx.password.hash(password),
-  });
+  await createCredentialUser({ email, password, role, name });
   console.log(`Created ${role} ${email}.`);
 }
 

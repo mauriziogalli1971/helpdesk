@@ -1,8 +1,15 @@
 import { Router } from 'express';
-import { Role, type ListUsersResponse } from '@ticket/shared';
+import {
+  createUserSchema,
+  Role,
+  type CreateUserResponse,
+  type ListUsersResponse,
+} from '@ticket/shared';
 import { prisma } from '../db/prisma.js';
+import { HttpError } from '../errors.js';
 import { requireAuth } from '../middleware/require-auth.js';
 import { requireRole } from '../middleware/require-role.js';
+import { createCredentialUser, userEmailExists } from '../services/users.js';
 
 export const usersRouter = Router();
 
@@ -24,4 +31,36 @@ usersRouter.get('/', async (_req, res) => {
     })),
   };
   res.json(body);
+});
+
+const duplicateEmail = () => new HttpError(409, 'A user with this email already exists');
+
+/** Prisma unique-constraint violation (e.g. two concurrent creates with the same email). */
+const isUniqueViolation = (err: unknown) =>
+  typeof err === 'object' && err !== null && 'code' in err && err.code === 'P2002';
+
+// Creates an agent with an email/password login.
+usersRouter.post('/', async (req, res) => {
+  const input = createUserSchema.parse(req.body);
+
+  if (await userEmailExists(input.email)) throw duplicateEmail();
+
+  let user;
+  try {
+    user = await createCredentialUser({ ...input, role: Role.Agent });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw duplicateEmail();
+    throw err;
+  }
+
+  const body: CreateUserResponse = {
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: Role.Agent,
+      createdAt: user.createdAt.toISOString(),
+    },
+  };
+  res.status(201).json(body);
 });

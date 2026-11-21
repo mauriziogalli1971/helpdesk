@@ -2,6 +2,7 @@ import { Role } from '@ticket/shared';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { CreateUserDialog } from '@/components/CreateUserDialog';
 import { LoadingStatus } from '@/components/PageSkeleton';
 import {
   Table,
@@ -28,7 +29,10 @@ export function UsersPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-semibold">Users</h1>
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-semibold">Users</h1>
+        <CreateUserDialog />
+      </div>
       {isPending && <LoadingStatus label="Loading users…" />}
 
       {isError ? (

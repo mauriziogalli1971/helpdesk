@@ -38,3 +38,19 @@ export const loginSchema = z.object({
 });
 
 export type LoginInput = z.infer<typeof loginSchema>;
+
+/** Body of `POST /api/users` (admin creates a user). Lengths match Better Auth's password limits. */
+export const createUserSchema = z.object({
+  name: z.string().trim().min(3, 'Name must be at least 3 characters').max(100, 'Name is too long'),
+  email: z.email('Enter a valid email address'),
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters')
+    .max(128, 'Password must be at most 128 characters'),
+});
+
+export type CreateUserInput = z.infer<typeof createUserSchema>;
+
+export interface CreateUserResponse {
+  user: UserSummary;
+}
