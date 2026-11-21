@@ -1,10 +1,12 @@
+import { useState } from 'react';
+import { PencilIcon, PlusIcon } from 'lucide-react';
 import { Role } from '@ticket/shared';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { CreateUserDialog } from '@/components/CreateUserDialog';
-import { EditUserDialog } from '@/components/EditUserDialog';
 import { LoadingStatus } from '@/components/PageSkeleton';
+import { UserDialog, type UserDialogMode } from '@/components/UserDialog';
 import {
   Table,
   TableBody,
@@ -30,12 +32,23 @@ const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
 
 export function UsersPage() {
   const { data, isPending, isError, error } = useUsers();
+  // One dialog for both actions; `open` is kept apart from `mode` so the
+  // content stays put while the close animation runs.
+  const [dialogMode, setDialogMode] = useState<UserDialogMode>({ type: 'create' });
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const openDialog = (mode: UserDialogMode) => {
+    setDialogMode(mode);
+    setDialogOpen(true);
+  };
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold">Users</h1>
-        <CreateUserDialog />
+        <Button onClick={() => openDialog({ type: 'create' })}>
+          <PlusIcon />
+          New user
+        </Button>
       </div>
       {isPending && <LoadingStatus label="Loading users…" />}
 
@@ -109,7 +122,15 @@ export function UsersPage() {
                     </time>
                   </TableCell>
                   <TableCell className="text-right">
-                    <EditUserDialog user={user} />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-label={`Edit ${user.name}`}
+                      onClick={() => openDialog({ type: 'edit', user })}
+                    >
+                      <PencilIcon />
+                      Edit
+                    </Button>
                   </TableCell>
                 </TableRow>
               ))
@@ -117,6 +138,8 @@ export function UsersPage() {
           </TableBody>
         </Table>
       )}
+
+      <UserDialog open={dialogOpen} mode={dialogMode} onOpenChange={setDialogOpen} />
     </div>
   );
 }

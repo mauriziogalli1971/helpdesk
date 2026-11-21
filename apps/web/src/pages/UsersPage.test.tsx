@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Role, type ListUsersResponse } from '@ticket/shared';
 import { renderWithQueryClient } from '@/test/render';
 import { UsersPage } from './UsersPage';
@@ -125,6 +125,31 @@ describe('UsersPage', () => {
     for (const user of users) {
       expect(screen.getByRole('button', { name: `Edit ${user.name}` })).toBeInTheDocument();
     }
+  });
+
+  it('opens the user dialog in create mode from the "New user" button', async () => {
+    mockFetch(json({ users }));
+    renderWithQueryClient(<UsersPage />);
+    await screen.findByText('ada@example.com');
+
+    fireEvent.click(screen.getByRole('button', { name: 'New user' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'New user' });
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('');
+    expect(within(dialog).queryByLabelText('Role')).not.toBeInTheDocument();
+  });
+
+  it("opens the user dialog in edit mode, prefilled with the row's user", async () => {
+    mockFetch(json({ users }));
+    renderWithQueryClient(<UsersPage />);
+    await screen.findByText('bob@example.com');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Bob Agent' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Edit user' });
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Bob Agent');
+    expect(within(dialog).getByLabelText('Email')).toHaveValue('bob@example.com');
+    expect(within(dialog).getByLabelText('Role')).toHaveTextContent('Agent');
   });
 
   it('shows an empty state when there are no users', async () => {
