@@ -1,4 +1,3 @@
-
 generator client {
   provider            = "prisma-client"
   output              = "../src/generated/prisma"
@@ -10,11 +9,33 @@ datasource db {
   provider = "postgresql"
 }
 
-// Models are added in Phase 2 (tasks 2.3–2.7).
-
 enum Role {
   admin
   agent
+}
+
+// Values of these enums are mirrored in packages/shared/src/index.ts.
+enum Category {
+  general_question
+  technical_question
+  refund_request
+}
+
+enum Status {
+  open
+  resolved
+  closed
+}
+
+enum Priority {
+  low
+  medium
+  high
+}
+
+enum MessageDirection {
+  inbound
+  outbound
 }
 
 model User {
@@ -29,10 +50,12 @@ model User {
   accounts      Account[]
 
   // Hand-edited: Better Auth generates this as String; re-apply after `auth generate`.
-  role          Role      @default(agent)
+  role Role @default(agent)
 
   // Soft delete (null = active); declared in auth.ts additionalFields.
-  deletedAt     DateTime?
+  deletedAt DateTime?
+
+  assignedTickets Ticket[]
 
   @@unique([email])
   @@map("user")
@@ -84,4 +107,52 @@ model Verification {
 
   @@index([identifier])
   @@map("verification")
+}
+
+model Ticket {
+  // Integer id: readable in the `[#123]` subject token used for email threading.
+  id            Int       @id @default(autoincrement())
+  subject       String
+  status        Status    @default(open)
+  // Set by the AI (Phase 8); null until classified.
+  category      Category?
+  priority      Priority?
+  // Lowercased sender address of the first email; replies must come from it.
+  studentEmail  String
+  studentName   String
+  assigneeId    String?
+  assignee      User?     @relation(fields: [assigneeId], references: [id], onDelete: SetNull)
+  resolvedAt    DateTime?
+  lastMessageAt DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  messages      Message[]
+
+  @@index([status])
+  @@index([studentEmail])
+  @@index([lastMessageAt])
+  @@index([assigneeId])
+  @@map("ticket")
+}
+
+model Message {
+  id                String           @id @default(uuid())
+  ticketId          Int
+  ticket            Ticket           @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  direction         MessageDirection
+  fromEmail         String
+  fromName          String
+  // Cleaned text shown in the thread (quoted reply text removed).
+  body              String
+  // Raw plain-text body as received, kept for reprocessing.
+  textBody          String?
+  // Postmark's MessageID: dedupes webhook retries.
+  providerMessageId String?          @unique
+  // RFC 5322 Message-ID without angle brackets: matched against In-Reply-To/References.
+  emailMessageId    String?          @unique
+  sentAt            DateTime
+  createdAt         DateTime         @default(now())
+
+  @@index([ticketId])
+  @@map("message")
 }

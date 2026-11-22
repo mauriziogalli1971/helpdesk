@@ -89,3 +89,57 @@ export interface UpdateUserResponse {
 export interface DeleteUserResponse {
   user: UserSummary;
 }
+
+// Ticket enums: values must match the Prisma enums in apps/api/prisma/schema.prisma.
+export enum Category {
+  GeneralQuestion = 'general_question',
+  TechnicalQuestion = 'technical_question',
+  RefundRequest = 'refund_request',
+}
+
+export const CATEGORIES = Object.values(Category);
+
+export enum TicketStatus {
+  Open = 'open',
+  Resolved = 'resolved',
+  Closed = 'closed',
+}
+
+export const TICKET_STATUSES = Object.values(TicketStatus);
+
+export enum Priority {
+  Low = 'low',
+  Medium = 'medium',
+  High = 'high',
+}
+
+export const PRIORITIES = Object.values(Priority);
+
+/** A ticket as shown in the ticket list. */
+export interface TicketSummary {
+  id: number;
+  subject: string;
+  status: TicketStatus;
+  /** Null until the AI classifies the ticket. */
+  category: Category | null;
+  /** Null until the AI classifies the ticket. */
+  priority: Priority | null;
+  studentName: string;
+  studentEmail: string;
+  assignee: { id: string; name: string } | null;
+  messageCount: number;
+  /** ISO 8601 timestamp. */
+  createdAt: string;
+  /** ISO 8601 timestamp of the latest message. */
+  lastMessageAt: string;
+}
+
+export interface ListTicketsResponse {
+  tickets: TicketSummary[];
+}
+
+/** Response of `POST /api/webhooks/postmark` (always 200, so Postmark doesn't retry). */
+export type InboundWebhookResponse =
+  | { result: 'created' | 'appended'; ticketId: number }
+  | { result: 'duplicate'; ticketId: number | null }
+  | { result: 'ignored'; reason: 'auto-reply' };

@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import { render } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router';
 import { createQueryClient } from '@/lib/query-client';
 
 /**
@@ -13,4 +14,9 @@ export function renderWithQueryClient(ui: ReactElement) {
     queryClient,
     ...render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>),
   };
+}
+
+/** Like `renderWithQueryClient`, inside a `MemoryRouter` for components that render links. */
+export function renderWithRouter(ui: ReactElement, { initialEntries = ['/'] } = {}) {
+  return renderWithQueryClient(<MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>);
 }

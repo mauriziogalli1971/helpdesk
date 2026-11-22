@@ -11,6 +11,9 @@ const envSchema = z
     BETTER_AUTH_SECRET: z.string().min(32),
     BETTER_AUTH_URL: z.url(),
     WEB_ORIGIN: z.url().default('http://localhost:5173'),
+    // Basic-auth credentials Postmark sends to the inbound webhook (set in the webhook URL).
+    POSTMARK_WEBHOOK_USER: z.string().min(1),
+    POSTMARK_WEBHOOK_PASSWORD: z.string().min(16),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { defineConfig, devices } from '@playwright/test';
+import { POSTMARK_WEBHOOK_PASSWORD, POSTMARK_WEBHOOK_USER } from './e2e/webhook-credentials.js';
 
 // E2E runs against its own database and ports so it never touches dev data
 // and can run alongside `npm run dev`. Values come from e2e/.env (copy
@@ -44,6 +45,8 @@ export default defineConfig({
         BETTER_AUTH_SECRET: requireEnv('BETTER_AUTH_SECRET'),
         BETTER_AUTH_URL: API_URL,
         WEB_ORIGIN: WEB_URL,
+        POSTMARK_WEBHOOK_USER,
+        POSTMARK_WEBHOOK_PASSWORD,
         SEED_ADMIN_EMAIL: requireEnv('SEED_ADMIN_EMAIL'),
         SEED_ADMIN_PASSWORD: requireEnv('SEED_ADMIN_PASSWORD'),
         SEED_AGENT_EMAIL: requireEnv('SEED_AGENT_EMAIL'),
