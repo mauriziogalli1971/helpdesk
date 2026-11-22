@@ -1,4 +1,4 @@
-import { agent, expect, loginAs, test } from './fixtures.js';
+import { admin, agent, expect, loginAs, test } from './fixtures.js';
 
 test.describe('Admin role', () => {
   test('sees every nav item, including Users', async ({ adminPage }) => {
@@ -15,14 +15,12 @@ test.describe('Admin role', () => {
     await adminPage.getByRole('navigation').getByRole('link', { name: 'Users' }).click();
 
     await expect(adminPage).toHaveURL('/users');
-    await expect(adminPage.getByRole('heading', { name: 'Users' })).toBeVisible();
-  });
-
-  test('can deep-link to /users', async ({ adminPage }) => {
-    await adminPage.goto('/users');
-
-    await expect(adminPage).toHaveURL('/users');
-    await expect(adminPage.getByRole('heading', { name: 'Users' })).toBeVisible();
+    await expect(adminPage.getByRole('heading', { name: 'Users', level: 1 })).toBeVisible();
+    await expect(
+      adminPage
+        .getByRole('table', { name: 'Users' })
+        .getByRole('cell', { name: admin.email.toLowerCase() }),
+    ).toBeVisible();
   });
 });
 

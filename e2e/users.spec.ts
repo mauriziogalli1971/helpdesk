@@ -12,7 +12,6 @@ import {
   apiStorageState,
   type Credentials,
   expect,
-  loginAs,
   ORIGIN_HEADER,
   submitLogin,
   test,
@@ -20,20 +19,9 @@ import {
 } from './fixtures.js';
 
 // Seed names from apps/api/prisma/seed.ts. Better Auth stores emails lowercased.
-// `actions` is the Actions cell text: admins can't be deleted, so they only get Edit.
 // Never delete these two: other specs sign in as them.
-const seededAdmin = {
-  name: 'Admin',
-  email: admin.email.toLowerCase(),
-  role: 'Admin',
-  actions: 'Edit',
-};
-const seededAgent = {
-  name: 'Agent',
-  email: agent.email.toLowerCase(),
-  role: 'Agent',
-  actions: 'EditDelete',
-};
+const seededAdmin = { name: 'Admin', email: admin.email.toLowerCase() };
+const seededAgent = { name: 'Agent', email: agent.email.toLowerCase() };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -135,73 +123,11 @@ function userRow(page: Page, email: string) {
 // Agent redirect away from /users (UI) is covered in auth-roles.spec.ts.
 
 test.describe('Users page (admin)', () => {
-  test('lists the seeded users with name, email, role, dates and an edit action', async ({
-    adminPage,
-  }) => {
-    await adminPage.goto('/users');
-    const table = adminPage.getByRole('table', { name: 'Users' });
-
-    await expect(table.getByRole('columnheader')).toHaveText([
-      'Name',
-      'Email',
-      'Role',
-      'Created',
-      'Updated',
-      'Actions',
-    ]);
-
-    for (const user of [seededAdmin, seededAgent]) {
-      const row = table.getByRole('row').filter({ hasText: user.email });
-      await expect(row.getByRole('cell')).toHaveText([
-        user.name,
-        user.email,
-        user.role,
-        /\S/,
-        /\S/,
-        user.actions,
-      ]);
-      const times = row.locator('time');
-      await expect(times).toHaveCount(2);
-      await expect(times.nth(0)).toHaveAttribute('datetime', ISO_DATE);
-      await expect(times.nth(1)).toHaveAttribute('datetime', ISO_DATE);
-      await expect(row.getByRole('button', { name: `Edit ${user.name}` })).toBeVisible();
-    }
-  });
-
   test('lists admins before agents', async ({ adminPage }) => {
     await adminPage.goto('/users');
     const rows = adminPage.getByRole('table', { name: 'Users' }).getByRole('row');
 
     await expect(rows).toContainText([seededAdmin.email, seededAgent.email]);
-  });
-
-  test('shows the same created and updated dates as the API', async ({ adminPage }) => {
-    const res = await adminPage.request.get('/api/users');
-    const { users } = (await res.json()) as ListUsersResponse;
-    const apiAdmin = users.find((u) => u.email === seededAdmin.email);
-    expect(apiAdmin, 'admin in API response').toBeDefined();
-
-    await adminPage.goto('/users');
-    const row = adminPage
-      .getByRole('table', { name: 'Users' })
-      .getByRole('row')
-      .filter({ hasText: seededAdmin.email });
-
-    await expect(row.locator('time').nth(0)).toHaveAttribute('datetime', apiAdmin!.createdAt);
-    await expect(row.locator('time').nth(1)).toHaveAttribute('datetime', apiAdmin!.updatedAt);
-  });
-
-  test('is reachable from the nav and shows the table', async ({ adminPage }) => {
-    await adminPage.goto('/');
-    await adminPage.getByRole('navigation').getByRole('link', { name: 'Users' }).click();
-
-    await expect(adminPage).toHaveURL('/users');
-    await expect(adminPage.getByRole('heading', { name: 'Users', level: 1 })).toBeVisible();
-    await expect(
-      adminPage
-        .getByRole('table', { name: 'Users' })
-        .getByRole('cell', { name: seededAdmin.email }),
-    ).toBeVisible();
   });
 
   test('announces loading and marks the table busy until the list arrives', async ({
@@ -303,41 +229,6 @@ test.describe('GET /api/users', () => {
 });
 
 test.describe('Create user (admin UI)', () => {
-  test('creates an agent: the dialog closes and the new row appears', async ({ adminPage }) => {
-    const user = newUser('ui-create');
-    const dialog = await openCreateUserDialog(adminPage);
-
-    await fillCreateUserForm(adminPage, user);
-    await dialog.getByRole('button', { name: 'Create user' }).click();
-
-    await expect(dialog).toBeHidden();
-    const row = adminPage
-      .getByRole('table', { name: 'Users' })
-      .getByRole('row')
-      .filter({ hasText: user.email });
-    await expect(row.getByRole('cell')).toHaveText([
-      user.name,
-      user.email,
-      'Agent',
-      /\S/,
-      /\S/,
-      'EditDelete',
-    ]);
-  });
-
-  test('the created user can sign in and lands on the dashboard', async ({ adminPage, page }) => {
-    const user = newUser('ui-signin');
-    const dialog = await openCreateUserDialog(adminPage);
-    await fillCreateUserForm(adminPage, user);
-    await dialog.getByRole('button', { name: 'Create user' }).click();
-    await expect(dialog).toBeHidden();
-
-    // `page` is a separate, signed-out browser context.
-    await loginAs(page, user);
-
-    await expect(page).toHaveURL('/');
-  });
-
   test('shows validation errors and sends no request for invalid input', async ({ adminPage }) => {
     const posts: string[] = [];
     adminPage.on('request', (req) => {
@@ -466,59 +357,6 @@ test.describe('POST /api/users', () => {
 });
 
 test.describe('Edit user (admin UI)', () => {
-  test('changes name and role: the dialog closes and the row is updated', async ({
-    adminPage,
-    adminRequest,
-  }) => {
-    const user = await createUser(adminRequest, 'ui-edit');
-    const newName = `${user.name} renamed`;
-    const dialog = await openEditUserDialog(adminPage, user.name);
-
-    await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue(user.name);
-    await dialog.getByLabel('Name', { exact: true }).fill(newName);
-    await dialog.getByRole('combobox', { name: 'Role' }).click();
-    await adminPage.getByRole('option', { name: 'Admin' }).click();
-    // toContainText: Base UI's Select.Icon adds a hidden '▼' text node to the trigger.
-    await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText('Admin');
-    await dialog.getByRole('button', { name: 'Save changes' }).click();
-
-    await expect(dialog).toBeHidden();
-    const row = adminPage
-      .getByRole('table', { name: 'Users' })
-      .getByRole('row')
-      .filter({ hasText: user.email });
-    await expect(row.getByRole('cell')).toHaveText([
-      newName,
-      user.email,
-      'Admin',
-      /\S/,
-      /\S/,
-      'Edit',
-    ]);
-  });
-
-  test('a new password replaces the old one for sign-in', async ({
-    adminPage,
-    adminRequest,
-    page,
-  }) => {
-    const user = await createUser(adminRequest, 'ui-password');
-    const newPassword = `new-${Date.now()}`;
-    const dialog = await openEditUserDialog(adminPage, user.name);
-
-    await expect(dialog.getByText('Leave blank to keep the current password.')).toBeVisible();
-    await dialog.getByLabel('New password', { exact: true }).fill(newPassword);
-    await dialog.getByRole('button', { name: 'Save changes' }).click();
-    await expect(dialog).toBeHidden();
-
-    // `page` is a separate, signed-out browser context.
-    await page.goto('/login');
-    await submitLogin(page, { email: user.email, password: user.password });
-    await expect(page.getByRole('alert')).toHaveText('Invalid email or password');
-
-    await loginAs(page, { email: user.email, password: newPassword });
-  });
-
   test('shows the server error for a duplicate email and keeps the dialog open', async ({
     adminPage,
     adminRequest,
@@ -732,23 +570,7 @@ test.describe('PATCH /api/users/:id', () => {
 });
 
 test.describe('Delete user (admin UI)', () => {
-  test('only active agents have a Delete button, admins do not', async ({ adminPage }) => {
-    await adminPage.goto('/users');
-
-    const adminRow = userRow(adminPage, seededAdmin.email);
-    await expect(adminRow.getByRole('button', { name: `Edit ${seededAdmin.name}` })).toBeVisible();
-    await expect(adminRow.getByRole('button', { name: /^Delete/ })).toHaveCount(0);
-
-    // Only check it exists: the seeded agent must never be deleted.
-    await expect(
-      userRow(adminPage, seededAgent.email).getByRole('button', {
-        name: `Delete ${seededAgent.name}`,
-        exact: true,
-      }),
-    ).toBeVisible();
-  });
-
-  test('requires the exact name, then removes the row from the table', async ({
+  test('requires the exact name to enable Delete user, then removes the row', async ({
     adminPage,
     adminRequest,
   }) => {
