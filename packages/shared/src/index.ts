@@ -157,16 +157,43 @@ export const SORT_ORDERS = ['asc', 'desc'] as const;
 
 export type SortOrder = (typeof SORT_ORDERS)[number];
 
+/** Filter value for tickets the AI hasn't classified yet (no priority / category). */
+export const NOT_SET = 'none';
+
+export const ASSIGNEE_FILTERS = ['me', 'unassigned'] as const;
+
+export type AssigneeFilter = (typeof ASSIGNEE_FILTERS)[number];
+
+/** Longest accepted search text (`q`). */
+export const MAX_TICKET_SEARCH_LENGTH = 200;
+
 /**
  * Query string of `GET /api/tickets`. Defaults to the most recent activity first.
  * Text sorts ignore case; tickets without a priority/category/assignee always come last.
+ * Filters are optional (absent = all) and combine with AND; `q` searches subject,
+ * student name and student email (case-insensitive substring; blank = no search).
  */
 export const listTicketsQuerySchema = z.object({
   sort: z.enum(TICKET_SORT_COLUMNS).default('lastMessageAt'),
   order: z.enum(SORT_ORDERS).default('desc'),
+  status: z.enum(TicketStatus).optional(),
+  priority: z.union([z.enum(Priority), z.literal(NOT_SET)]).optional(),
+  category: z.union([z.enum(Category), z.literal(NOT_SET)]).optional(),
+  assignee: z.enum(ASSIGNEE_FILTERS).optional(),
+  q: z
+    .string()
+    .trim()
+    .max(MAX_TICKET_SEARCH_LENGTH)
+    .transform((v) => v || undefined)
+    .optional(),
 });
 
 export type ListTicketsQuery = z.infer<typeof listTicketsQuerySchema>;
+
+/** The filter fields of `ListTicketsQuery` (everything except the sort). */
+export const TICKET_FILTER_KEYS = ['status', 'priority', 'category', 'assignee', 'q'] as const;
+
+export type TicketFilterKey = (typeof TICKET_FILTER_KEYS)[number];
 
 export const DEFAULT_TICKETS_QUERY: ListTicketsQuery = listTicketsQuerySchema.parse({});
 

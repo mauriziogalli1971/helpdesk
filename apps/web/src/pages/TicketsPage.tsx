@@ -12,9 +12,8 @@ import {
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
-  Category,
-  Priority,
   TicketStatus,
+  type ListTicketsQuery,
   type TicketSortColumn,
   type TicketSummary,
 } from '@ticket/shared';
@@ -23,6 +22,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { LoadingStatus } from '@/components/PageSkeleton';
+import { TicketFilters } from '@/components/TicketFilters';
 import {
   Table,
   TableBody,
@@ -33,36 +33,21 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useTickets } from '@/hooks/use-tickets';
+import { categoryLabel, priorityLabel, statusLabel } from '@/lib/ticket-labels';
 import {
+  clearFilters,
   fromSortingState,
-  parseTicketSort,
+  hasActiveFilters,
+  parseTicketsQuery,
   toSortingState,
-  writeTicketSort,
-} from '@/lib/ticket-sort';
-
-const statusLabel: Record<TicketStatus, string> = {
-  [TicketStatus.Open]: 'Open',
-  [TicketStatus.Resolved]: 'Resolved',
-  [TicketStatus.Closed]: 'Closed',
-};
+  writeTicketsQuery,
+} from '@/lib/tickets-query';
 
 const statusVariant = {
   [TicketStatus.Open]: 'default',
   [TicketStatus.Resolved]: 'secondary',
   [TicketStatus.Closed]: 'outline',
 } as const satisfies Record<TicketStatus, string>;
-
-const priorityLabel: Record<Priority, string> = {
-  [Priority.Low]: 'Low',
-  [Priority.Medium]: 'Medium',
-  [Priority.High]: 'High',
-};
-
-const categoryLabel: Record<Category, string> = {
-  [Category.GeneralQuestion]: 'General question',
-  [Category.TechnicalQuestion]: 'Technical question',
-  [Category.RefundRequest]: 'Refund request',
-};
 
 const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: 'medium',
@@ -179,16 +164,20 @@ function SortIcon({ column }: { column: Column<typeof features, TicketSummary> }
 
 export function TicketsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  // The URL is the single source of truth for the sort, so reloads and links keep it.
-  const query = parseTicketSort(searchParams);
+  // The URL is the single source of truth for sort, filters and search, so reloads and
+  // links keep them.
+  const query = parseTicketsQuery(searchParams);
   const { data, isPending, isPlaceholderData, isError, error } = useTickets(query);
   const sorting = toSortingState(query);
+  const filtered = hasActiveFilters(query);
+
+  const setQuery = (next: ListTicketsQuery) =>
+    setSearchParams((prev) => writeTicketsQuery(prev, next), { replace: true });
+  const updateQuery = (changes: Partial<ListTicketsQuery>) => setQuery({ ...query, ...changes });
+  const resetFilters = () => setQuery(clearFilters(query));
 
   const onSortingChange = (updater: Updater<SortingState>) =>
-    setSearchParams(
-      (prev) => writeTicketSort(prev, fromSortingState(functionalUpdate(updater, sorting))),
-      { replace: true },
-    );
+    updateQuery(fromSortingState(functionalUpdate(updater, sorting)));
 
   const table = useTable({
     features,
@@ -207,7 +196,9 @@ export function TicketsPage() {
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-semibold">Tickets</h1>
       {isPending && <LoadingStatus label="Loading tickets…" />}
-      {isPlaceholderData && <LoadingStatus label="Sorting tickets…" />}
+      {isPlaceholderData && <LoadingStatus label="Updating tickets…" />}
+
+      <TicketFilters query={query} onChange={updateQuery} onClear={resetFilters} />
 
       {isError ? (
         <Alert variant="destructive">
@@ -257,7 +248,16 @@ export function TicketsPage() {
             ) : table.getRowModel().rows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={leafColumns.length} className="text-muted-foreground">
-                  No tickets yet — emails sent to the support address appear here.
+                  {filtered ? (
+                    <div className="flex items-center gap-3">
+                      No tickets match your filters.
+                      <Button variant="outline" size="sm" onClick={resetFilters}>
+                        Clear filters
+                      </Button>
+                    </div>
+                  ) : (
+                    'No tickets yet — emails sent to the support address appear here.'
+                  )}
                 </TableCell>
               </TableRow>
             ) : (

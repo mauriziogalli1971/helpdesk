@@ -159,6 +159,27 @@ async function sortBy(page: Page, name: string) {
   await columnHeader(page, name).getByRole('button', { name, exact: true }).click();
 }
 
+/** `?key=value&…` with every value URL-encoded. */
+const qs = (params: Record<string, string>) => `?${new URLSearchParams(params).toString()}`;
+
+/** The search and filter toolbar above the /tickets table. */
+const filterBar = (page: Page) => page.getByRole('search', { name: 'Filter tickets' });
+
+/** Body rows of the /tickets table (the header row has no `cell`s). */
+function bodyRows(page: Page) {
+  return page
+    .getByRole('table', { name: 'Tickets' })
+    .getByRole('row')
+    .filter({ has: page.getByRole('cell') });
+}
+
+/** Creates one ticket per subject from `sender`, oldest first. */
+async function createTickets(request: APIRequestContext, sender: Sender, subjects: string[]) {
+  for (const subject of subjects) {
+    await createTicket(request, newEmail(sender, { subject }).payload);
+  }
+}
+
 /** Subject links of the /tickets rows from `email`, in table order. */
 function subjectsFrom(page: Page, email: string) {
   return page
@@ -451,6 +472,81 @@ test.describe('Tickets API sorting', () => {
   });
 });
 
+// Filters and search narrow the list server-side. Each test searches for its own unique
+// subject prefix, so the other tickets in the shared DB never match.
+test.describe('Tickets API filters and search', () => {
+  const tooLong = 'x'.repeat(201);
+  for (const [label, query] of [
+    ['?status=pending', '?status=pending'],
+    ['?priority=urgent', '?priority=urgent'],
+    ['?assignee=bob', '?assignee=bob'],
+    ['?status=open&status=closed', '?status=open&status=closed'],
+    ['?q=<201 chars>', `?q=${tooLong}`],
+  ] as const) {
+    test(`rejects ${label} with 400`, async ({ adminRequest }) => {
+      const res = await adminRequest.get(`/api/tickets${query}`);
+
+      expect(res.status()).toBe(400);
+      expect(await res.json()).toMatchObject({ error: 'Validation failed' });
+    });
+  }
+
+  test('q matches the subject case-insensitively and the student email', async ({
+    request,
+    adminRequest,
+  }) => {
+    const sender = newSender('api-search');
+    const prefix = `find-${unique()}`;
+    const [first, second] = [`${prefix} first`, `${prefix} second`];
+    await createTickets(request, sender, [first, second]);
+    const subjects = async (q: string) =>
+      (await listTickets(adminRequest, qs({ q }))).map((t) => t.subject);
+
+    expect(await subjects(prefix)).toEqual([second, first]);
+    expect(await subjects(prefix.toUpperCase())).toEqual([second, first]);
+    expect(await subjects(` ${sender.email.split('@')[0]?.toUpperCase()} `)).toEqual([
+      second,
+      first,
+    ]);
+  });
+
+  test('q matches % and _ literally, not as wildcards', async ({ request, adminRequest }) => {
+    const sender = newSender('api-wildcard');
+    const prefix = `wild-${unique()}`;
+    const subjects = [`${prefix} 100%`, `${prefix} 100x`, `${prefix} a_b`, `${prefix} axb`];
+    await createTickets(request, sender, subjects);
+    const matches = async (q: string) =>
+      (await listTickets(adminRequest, qs({ q }))).map((t) => t.subject);
+
+    expect(await matches(prefix)).toHaveLength(4);
+    expect(await matches(`${prefix} 100%`)).toEqual([`${prefix} 100%`]);
+    expect(await matches(`${prefix} a_b`)).toEqual([`${prefix} a_b`]);
+  });
+
+  test('filters AND together with the search', async ({ request, adminRequest }) => {
+    const sender = newSender('api-filter');
+    const prefix = `filter-${unique()}`;
+    const [first, second] = [`${prefix} first`, `${prefix} second`];
+    await createTickets(request, sender, [first, second]);
+
+    // Webhook tickets are open, unclassified and unassigned.
+    const matching = { status: 'open', priority: 'none', category: 'none', assignee: 'unassigned' };
+    expect(
+      (await listTickets(adminRequest, qs({ ...matching, q: prefix }))).map((t) => t.subject),
+    ).toEqual([second, first]);
+
+    const excluding: Record<string, string>[] = [
+      { priority: 'high' },
+      { category: 'refund_request' },
+      { assignee: 'me' },
+      { status: 'closed' },
+    ];
+    for (const filter of excluding) {
+      expect(await listTickets(adminRequest, qs({ ...filter, q: prefix })), qs(filter)).toEqual([]);
+    }
+  });
+});
+
 test.describe('Tickets page', () => {
   test('admin sees an emailed ticket in the list', async ({ request, adminRequest, adminPage }) => {
     const ticketId = await createTicket(request, newEmail(newSender('ui-admin')).payload);
@@ -515,9 +611,90 @@ test.describe('Tickets page', () => {
       await createTicket(request, newEmail(sender, { subject }).payload);
     }
 
-    await page.goto('/tickets?sort=bogus&order=asc');
+    // Each param falls back on its own (`order=asc` would be kept), so both are invalid.
+    await page.goto('/tickets?sort=bogus&order=up');
     await expect(columnHeader(page, 'Last activity')).toHaveAttribute('aria-sort', 'descending');
     await expect(columnHeader(page, 'Subject')).toHaveAttribute('aria-sort', 'none');
     await expect(subjectsFrom(page, sender.email)).toHaveText([second, first]);
+  });
+
+  test('search narrows the list, is written to the URL and survives a reload', async ({
+    request,
+    adminPage: page,
+  }) => {
+    const sender = newSender('ui-search');
+    const prefix = `find-${unique()}`;
+    const [first, second] = [`${prefix} first`, `${prefix} second`];
+    await createTickets(request, sender, [first, second]);
+    const search = filterBar(page).getByRole('searchbox', { name: 'Search tickets' });
+
+    await page.goto('/tickets');
+    await search.fill(prefix);
+    await expect(page).toHaveURL(`/tickets${qs({ q: prefix })}`);
+    await expect(bodyRows(page)).toHaveCount(2);
+    await expect(bodyRows(page).filter({ hasText: sender.email })).toHaveCount(2);
+    await expect(subjectsFrom(page, sender.email)).toHaveText([second, first]);
+
+    await page.reload();
+    await expect(search).toHaveValue(prefix);
+    await expect(bodyRows(page)).toHaveCount(2);
+    await expect(subjectsFrom(page, sender.email)).toHaveText([second, first]);
+  });
+
+  test('a filter with no matches shows an empty state whose Clear filters resets the list', async ({
+    request,
+    adminPage: page,
+  }) => {
+    const sender = newSender('ui-empty');
+    const prefix = `empty-${unique()}`;
+    const subject = `${prefix} open ticket`;
+    await createTickets(request, sender, [subject]);
+    const table = page.getByRole('table', { name: 'Tickets' });
+    const status = filterBar(page).getByRole('combobox', { name: 'Status' });
+
+    await page.goto(`/tickets${qs({ q: prefix })}`);
+    await expect(subjectsFrom(page, sender.email)).toHaveText([subject]);
+
+    await status.click();
+    await page.getByRole('option', { name: 'Closed', exact: true }).click();
+    await expect(page).toHaveURL(`/tickets${qs({ q: prefix, status: 'closed' })}`);
+    await expect(table.getByText('No tickets match your filters.')).toBeVisible();
+
+    await table.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(page).toHaveURL('/tickets');
+    await expect(table.getByRole('link', { name: subject, exact: true })).toBeVisible();
+    await expect(filterBar(page).getByRole('searchbox', { name: 'Search tickets' })).toHaveValue(
+      '',
+    );
+    await expect(status).toContainText('All statuses');
+    await expect(filterBar(page).getByRole('button', { name: 'Clear filters' })).toBeHidden();
+  });
+
+  test('Clear filters keeps the sort', async ({ adminPage: page }) => {
+    await page.goto(`/tickets?sort=subject&order=asc&q=keep-sort-${unique()}`);
+
+    await filterBar(page).getByRole('button', { name: 'Clear filters' }).click();
+    await expect(page).toHaveURL('/tickets?sort=subject&order=asc');
+    await expect(columnHeader(page, 'Subject')).toHaveAttribute('aria-sort', 'ascending');
+  });
+
+  test('an invalid filter param is ignored and the others still apply', async ({
+    request,
+    adminPage: page,
+  }) => {
+    const sender = newSender('ui-invalid');
+    const prefix = `invalid-${unique()}`;
+    const subject = `${prefix} ticket`;
+    await createTickets(request, sender, [subject]);
+
+    await page.goto(`/tickets${qs({ status: 'pending', q: prefix })}`);
+    await expect(filterBar(page).getByRole('combobox', { name: 'Status' })).toContainText(
+      'All statuses',
+    );
+    await expect(filterBar(page).getByRole('searchbox', { name: 'Search tickets' })).toHaveValue(
+      prefix,
+    );
+    await expect(bodyRows(page)).toHaveCount(1);
+    await expect(subjectsFrom(page, sender.email)).toHaveText([subject]);
   });
 });

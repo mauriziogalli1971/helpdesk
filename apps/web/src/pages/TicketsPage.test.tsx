@@ -299,7 +299,7 @@ describe('TicketsPage sorting', () => {
 
     fireEvent.click(sortButton('Priority'));
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Sorting tickets…');
+    expect(await screen.findByRole('status')).toHaveTextContent('Updating tickets…');
     expect(getTable()).toHaveAttribute('aria-busy', 'true');
     expect(getRowIds()).toEqual([12, 9, 7]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -313,10 +313,17 @@ describe('TicketsPage sorting', () => {
   });
 
   it('falls back to the default sort for invalid URL params', async () => {
-    const fetchMock = await renderLoaded(['/tickets?sort=bogus&order=asc']);
+    const fetchMock = await renderLoaded(['/tickets?sort=bogus&order=sideways']);
 
     expect(requestedUrls(fetchMock)).toEqual(['/api/tickets?sort=lastMessageAt&order=desc']);
     expect(columnHeader('Last activity')).toHaveAttribute('aria-sort', 'descending');
+  });
+
+  it('drops only the invalid field: a valid order next to a bad column is kept', async () => {
+    const fetchMock = await renderLoaded(['/tickets?sort=bogus&order=asc']);
+
+    expect(requestedUrls(fetchMock)).toEqual(['/api/tickets?sort=lastMessageAt&order=asc']);
+    expect(columnHeader('Last activity')).toHaveAttribute('aria-sort', 'ascending');
   });
 
   it('removes the URL params when going back to the default sort', async () => {
@@ -326,5 +333,132 @@ describe('TicketsPage sorting', () => {
 
     await waitFor(() => expect(locationSearch()).toBeEmptyDOMElement());
     expect(columnHeader('Last activity')).toHaveAttribute('aria-sort', 'descending');
+  });
+});
+
+/** Picks `option` in the filter select labelled `label` (keyboard: Base UI ignores a bare click). */
+async function chooseFilter(label: string, option: string) {
+  fireEvent.click(screen.getByRole('combobox', { name: label }));
+  const item = await screen.findByRole('option', { name: option });
+  item.focus();
+  fireEvent.keyDown(item, { key: 'Enter' });
+  await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+}
+
+const searchBox = () => screen.getByRole('searchbox', { name: 'Search tickets' });
+
+describe('TicketsPage filters', () => {
+  it.each([
+    ['Status', 'Closed', 'status=closed'],
+    ['Priority', 'High', 'priority=high'],
+    ['Priority', 'Not set', 'priority=none'],
+    ['Category', 'Refund request', 'category=refund_request'],
+    ['Category', 'Not set', 'category=none'],
+    ['Assignee', 'Assigned to me', 'assignee=me'],
+    ['Assignee', 'Unassigned', 'assignee=unassigned'],
+  ])('%s "%s" requests %s and writes it to the URL', async (label, option, param) => {
+    const fetchMock = await renderLoaded();
+
+    await chooseFilter(label, option);
+
+    await waitFor(() =>
+      expect(requestedUrls(fetchMock)).toContain(
+        `/api/tickets?sort=lastMessageAt&order=desc&${param}`,
+      ),
+    );
+    expect(locationSearch()).toHaveTextContent(`?${param}`);
+    expect(screen.getByRole('combobox', { name: label })).toHaveTextContent(option);
+  });
+
+  it('choosing "All" removes the filter again', async () => {
+    const fetchMock = await renderLoaded(['/tickets?status=open']);
+
+    await chooseFilter('Status', 'All statuses');
+
+    await waitFor(() => expect(locationSearch()).toBeEmptyDOMElement());
+    expect(requestedUrls(fetchMock).at(-1)).toBe('/api/tickets?sort=lastMessageAt&order=desc');
+  });
+
+  it('searches once typing pauses, not on every keystroke', async () => {
+    const fetchMock = await renderLoaded();
+
+    for (const text of ['l', 'lo', 'log', 'login ']) {
+      fireEvent.change(searchBox(), { target: { value: text } });
+    }
+    // Nothing is requested while the debounce is pending.
+    expect(requestedUrls(fetchMock)).toHaveLength(1);
+
+    await waitFor(() =>
+      expect(requestedUrls(fetchMock)).toEqual([
+        '/api/tickets?sort=lastMessageAt&order=desc',
+        '/api/tickets?sort=lastMessageAt&order=desc&q=login',
+      ]),
+    );
+    expect(locationSearch()).toHaveTextContent('?q=login');
+    // The typed text (trailing space included) is left as the user typed it.
+    expect(searchBox()).toHaveValue('login ');
+  });
+
+  it('applies filters and search from the URL on load, keeping the sort', async () => {
+    const fetchMock = await renderLoaded([
+      '/tickets?sort=subject&order=asc&status=resolved&assignee=me&q=refund',
+    ]);
+
+    expect(requestedUrls(fetchMock)).toEqual([
+      '/api/tickets?sort=subject&order=asc&status=resolved&assignee=me&q=refund',
+    ]);
+    expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('Resolved');
+    expect(screen.getByRole('combobox', { name: 'Assignee' })).toHaveTextContent('Assigned to me');
+    expect(searchBox()).toHaveValue('refund');
+  });
+
+  it('ignores an invalid filter value from the URL and keeps the others', async () => {
+    const fetchMock = await renderLoaded(['/tickets?status=pending&priority=low']);
+
+    expect(requestedUrls(fetchMock)).toEqual([
+      '/api/tickets?sort=lastMessageAt&order=desc&priority=low',
+    ]);
+    expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('All statuses');
+  });
+
+  it('Clear filters removes filters and search but keeps the sort', async () => {
+    const fetchMock = await renderLoaded(['/tickets?sort=subject&order=asc&status=open&q=log']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+
+    await waitFor(() => expect(locationSearch()).toHaveTextContent('?sort=subject&order=asc'));
+    expect(requestedUrls(fetchMock).at(-1)).toBe('/api/tickets?sort=subject&order=asc');
+    expect(searchBox()).toHaveValue('');
+    expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('All statuses');
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
+  });
+
+  it('shows no Clear filters button without filters', async () => {
+    await renderLoaded(['/tickets?sort=subject&order=asc']);
+
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
+  });
+
+  it('shows a "no match" empty state with its own Clear filters button', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+      Response.json(String(url).includes('status=closed') ? { tickets: [] } : { tickets }),
+    );
+    renderWithRouter(
+      <>
+        <TicketsPage />
+        <LocationProbe />
+      </>,
+      { initialEntries: ['/tickets?status=closed'] },
+    );
+    const table = getTable();
+    expect(await within(table).findByText('No tickets match your filters.')).toBeInTheDocument();
+    expect(
+      within(table).queryByText('No tickets yet — emails sent to the support address appear here.'),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(within(table).getByRole('button', { name: 'Clear filters' }));
+
+    expect(await screen.findByText('Cannot log in')).toBeInTheDocument();
+    expect(locationSearch()).toBeEmptyDOMElement();
   });
 });

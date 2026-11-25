@@ -1,16 +1,17 @@
-import type {
-  Category,
-  ListTicketsQuery,
-  Priority,
-  SortOrder,
-  TicketSortColumn,
-  TicketStatus,
-  TicketSummary,
+import {
+  NOT_SET,
+  type Category,
+  type ListTicketsQuery,
+  type Priority,
+  type SortOrder,
+  type TicketSortColumn,
+  type TicketStatus,
+  type TicketSummary,
 } from '@ticket/shared';
 import { prisma } from '../db/prisma.js';
 import { Prisma } from '../generated/prisma/client.js';
 
-/** Filters and pagination come with task 5.2. */
+/** Pagination comes with task 5.8. */
 export const LIST_LIMIT = 100;
 
 /**
@@ -41,19 +42,65 @@ export const DIRECTION: Record<SortOrder, Prisma.Sql> = {
   desc: Prisma.raw('DESC'),
 };
 
-/** The id query: nulls last in both directions, newest ticket first on ties. */
-export function ticketIdsQuery({ sort, order }: ListTicketsQuery): Prisma.Sql {
+/** Escapes LIKE wildcards so search text matches literally (`\` is Postgres's default escape). */
+export function escapeLike(text: string): string {
+  return text.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+/**
+ * The WHERE clause for the query's filters (`Prisma.empty` if none). Every value is a bound
+ * parameter — the request only chooses which fixed conditions are included.
+ */
+export function ticketWhereSql(query: ListTicketsQuery, userId: string): Prisma.Sql {
+  const conditions: Prisma.Sql[] = [];
+
+  if (query.status) conditions.push(Prisma.sql`t."status" = ${query.status}::"Status"`);
+
+  if (query.priority === NOT_SET) conditions.push(Prisma.sql`t."priority" IS NULL`);
+  else if (query.priority)
+    conditions.push(Prisma.sql`t."priority" = ${query.priority}::"Priority"`);
+
+  if (query.category === NOT_SET) conditions.push(Prisma.sql`t."category" IS NULL`);
+  else if (query.category)
+    conditions.push(Prisma.sql`t."category" = ${query.category}::"Category"`);
+
+  if (query.assignee === 'me') conditions.push(Prisma.sql`t."assigneeId" = ${userId}`);
+  else if (query.assignee === 'unassigned') conditions.push(Prisma.sql`t."assigneeId" IS NULL`);
+
+  if (query.q) {
+    const pattern = `%${escapeLike(query.q)}%`;
+    conditions.push(
+      Prisma.sql`(t."subject" ILIKE ${pattern} OR t."studentName" ILIKE ${pattern} OR t."studentEmail" ILIKE ${pattern})`,
+    );
+  }
+
+  return conditions.length > 0
+    ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`
+    : Prisma.empty;
+}
+
+/** The id query: filtered, nulls last in both directions, newest ticket first on ties. */
+export function ticketIdsQuery(query: ListTicketsQuery, userId: string): Prisma.Sql {
   return Prisma.sql`
     SELECT t."id" FROM "ticket" t
     LEFT JOIN "user" u ON u."id" = t."assigneeId"
-    ORDER BY ${ORDER_BY[sort]} ${DIRECTION[order]} NULLS LAST, t."id" DESC
+    ${ticketWhereSql(query, userId)}
+    ORDER BY ${ORDER_BY[query.sort]} ${DIRECTION[query.order]} NULLS LAST, t."id" DESC
     LIMIT ${LIST_LIMIT}`;
 }
 
-/** Up to `LIST_LIMIT` tickets in the requested order. */
-export async function listTickets(query: ListTicketsQuery): Promise<TicketSummary[]> {
-  // Step 1: the order (raw SQL). Step 2: the data (typed Prisma query).
-  const ids = (await prisma.$queryRaw<{ id: number }[]>(ticketIdsQuery(query))).map((r) => r.id);
+/**
+ * Up to `LIST_LIMIT` tickets matching the query's filters, in the requested order.
+ * `userId` (the caller) resolves `assignee=me`.
+ */
+export async function listTickets(
+  query: ListTicketsQuery,
+  { userId }: { userId: string },
+): Promise<TicketSummary[]> {
+  // Step 1: filter + order (raw SQL). Step 2: the data (typed Prisma query).
+  const ids = (await prisma.$queryRaw<{ id: number }[]>(ticketIdsQuery(query, userId))).map(
+    (r) => r.id,
+  );
   if (ids.length === 0) return [];
 
   const tickets = await prisma.ticket.findMany({

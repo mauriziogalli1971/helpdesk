@@ -8,9 +8,11 @@ export const ticketsRouter = Router();
 // Admins and agents both work tickets.
 ticketsRouter.use(requireAuth);
 
-/** `?sort=<column>&order=asc|desc` (default: latest activity first); invalid values → 400. */
+/** Sort + filters + search (see `listTicketsQuerySchema`); invalid values → 400. */
 ticketsRouter.get('/', async (req, res) => {
   const query = listTicketsQuerySchema.parse(req.query);
-  const body: ListTicketsResponse = { tickets: await listTickets(query) };
+  const body: ListTicketsResponse = {
+    tickets: await listTickets(query, { userId: res.locals.auth.user.id }),
+  };
   res.json(body);
 });
