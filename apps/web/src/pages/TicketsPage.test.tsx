@@ -1,26 +1,42 @@
 import { describe, expect, it, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
-import { TicketStatus, type ListTicketsResponse } from '@ticket/shared';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useLocation } from 'react-router';
+import { Category, Priority, TicketStatus, type ListTicketsResponse } from '@ticket/shared';
 import { renderWithRouter } from '@/test/render';
 import { TicketsPage } from './TicketsPage';
 
+// In API order (last activity, newest first): #12, #9, #7.
 const tickets: ListTicketsResponse['tickets'] = [
   {
     id: 12,
     subject: 'Cannot log in',
     status: TicketStatus.Open,
-    category: null,
-    priority: null,
+    category: Category.TechnicalQuestion,
+    priority: Priority.Low,
     studentName: 'Stu Dent',
     studentEmail: 'stu@example.com',
-    assignee: null,
+    assignee: { id: 'u-agent', name: 'Agent Smith' },
     messageCount: 2,
     createdAt: '2026-11-20T09:00:00.000Z',
     lastMessageAt: '2026-11-21T10:30:00.000Z',
   },
   {
+    id: 9,
+    subject: 'Video stutters',
+    status: TicketStatus.Closed,
+    category: Category.GeneralQuestion,
+    priority: Priority.High,
+    studentName: 'Bob Bee',
+    studentEmail: 'bob@example.com',
+    assignee: { id: 'u-admin', name: 'Ada Admin' },
+    messageCount: 5,
+    createdAt: '2026-11-19T09:00:00.000Z',
+    lastMessageAt: '2026-11-20T12:00:00.000Z',
+  },
+  {
     id: 7,
-    subject: 'Refund for course',
+    // Lowercase on purpose: subject sorting ignores case.
+    subject: 'refund for course',
     status: TicketStatus.Resolved,
     category: null,
     priority: null,
@@ -48,9 +64,50 @@ const json =
   () =>
     Response.json(body, { status });
 
+/** Renders the current query string, to assert what the page writes to the URL. */
+function LocationProbe() {
+  return <div aria-label="Location search">{useLocation().search}</div>;
+}
+
 const getTable = () => screen.getByRole('table', { name: 'Tickets' });
 /** Data rows only (skips the header row). */
 const getBodyRows = () => within(getTable()).getAllByRole('row').slice(1);
+/** Ticket ids of the rendered rows, top to bottom. */
+const getRowIds = () =>
+  getBodyRows().map((row) => Number(within(row).getAllByRole('cell')[0]?.textContent));
+const sortButton = (name: string) => screen.getByRole('button', { name });
+const columnHeader = (name: string) => screen.getByRole('columnheader', { name });
+const locationSearch = () => screen.getByLabelText('Location search');
+
+/** Fixtures by id, so a test can answer a request with any order. */
+const byId = new Map(tickets.map((t) => [t.id, t]));
+const ticketsInOrder = (...ids: number[]) => ({ tickets: ids.map((id) => byId.get(id)) });
+
+/** URLs the page has requested, in order. */
+const requestedUrls = (fetchMock: ReturnType<typeof mockFetch>) =>
+  fetchMock.mock.calls.map(([url]) => String(url));
+
+/**
+ * Renders the page; the server answers each request with `respond(url)` (default: the
+ * fixtures in API order). Waits for the first rows.
+ */
+async function renderLoaded(
+  initialEntries = ['/tickets'],
+  respond: (url: string) => unknown = () => ({ tickets }),
+) {
+  const fetchMock = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (url) => Response.json(respond(String(url))));
+  renderWithRouter(
+    <>
+      <TicketsPage />
+      <LocationProbe />
+    </>,
+    { initialEntries },
+  );
+  await screen.findByText('Cannot log in');
+  return fetchMock;
+}
 
 describe('TicketsPage', () => {
   it('shows skeletons and announces loading while the request is pending', () => {
@@ -65,7 +122,7 @@ describe('TicketsPage', () => {
     expect(within(getTable()).getAllByRole('row')).toHaveLength(1);
   });
 
-  it('requests GET /api/tickets and renders one row per ticket, in the order returned', async () => {
+  it('requests the default sort and renders one row per ticket, in the order returned', async () => {
     const fetchMock = mockFetch(json({ tickets }));
 
     renderWithRouter(<TicketsPage />);
@@ -73,7 +130,7 @@ describe('TicketsPage', () => {
     await screen.findByText('Cannot log in');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/tickets',
+      '/api/tickets?sort=lastMessageAt&order=desc',
       expect.objectContaining({ credentials: 'same-origin' }),
     );
     expect(getTable()).toHaveAttribute('aria-busy', 'false');
@@ -87,11 +144,43 @@ describe('TicketsPage', () => {
           .map((c) => c.textContent),
       ),
     ).toEqual([
-      ['12', 'Cannot log in', 'Stu Dentstu@example.com', 'Open', '2', expect.any(String)],
-      ['7', 'Refund for course', 'Ann Otherann@example.com', 'Resolved', '1', expect.any(String)],
+      [
+        '12',
+        'Cannot log in',
+        'Stu Dentstu@example.com',
+        'Open',
+        'Low',
+        'Technical question',
+        'Agent Smith',
+        '2',
+        expect.any(String),
+      ],
+      [
+        '9',
+        'Video stutters',
+        'Bob Beebob@example.com',
+        'Closed',
+        'High',
+        'General question',
+        'Ada Admin',
+        '5',
+        expect.any(String),
+      ],
+      [
+        '7',
+        'refund for course',
+        'Ann Otherann@example.com',
+        'Resolved',
+        '—',
+        '—',
+        'Unassigned',
+        '1',
+        expect.any(String),
+      ],
     ]);
     expect(rows.map((row) => row.querySelector('time')?.getAttribute('datetime'))).toEqual([
       '2026-11-21T10:30:00.000Z',
+      '2026-11-20T12:00:00.000Z',
       '2026-11-19T08:00:00.000Z',
     ]);
   });
@@ -138,5 +227,104 @@ describe('TicketsPage', () => {
       'Could not load tickets: Request failed (500)',
     );
     expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('TicketsPage sorting', () => {
+  it('requests the latest activity first by default and marks that column', async () => {
+    const fetchMock = await renderLoaded();
+
+    expect(requestedUrls(fetchMock)).toEqual(['/api/tickets?sort=lastMessageAt&order=desc']);
+    expect(getRowIds()).toEqual([12, 9, 7]);
+    expect(columnHeader('Last activity')).toHaveAttribute('aria-sort', 'descending');
+    expect(columnHeader('Subject')).toHaveAttribute('aria-sort', 'none');
+    expect(locationSearch()).toBeEmptyDOMElement();
+  });
+
+  it('asks the server for subject A→Z, then Z→A, and writes it to the URL', async () => {
+    const fetchMock = await renderLoaded();
+
+    fireEvent.click(sortButton('Subject'));
+    await waitFor(() =>
+      expect(requestedUrls(fetchMock)).toContain('/api/tickets?sort=subject&order=asc'),
+    );
+    expect(columnHeader('Subject')).toHaveAttribute('aria-sort', 'ascending');
+    expect(columnHeader('Last activity')).toHaveAttribute('aria-sort', 'none');
+    expect(locationSearch()).toHaveTextContent('?sort=subject&order=asc');
+
+    fireEvent.click(sortButton('Subject'));
+    await waitFor(() =>
+      expect(requestedUrls(fetchMock)).toContain('/api/tickets?sort=subject&order=desc'),
+    );
+    expect(columnHeader('Subject')).toHaveAttribute('aria-sort', 'descending');
+    expect(locationSearch()).toHaveTextContent('?sort=subject&order=desc');
+  });
+
+  it.each([
+    ['#', 'id', 'desc'],
+    ['Priority', 'priority', 'desc'],
+    ['Messages', 'messageCount', 'desc'],
+    ['From', 'from', 'asc'],
+    ['Status', 'status', 'asc'],
+    ['Category', 'category', 'asc'],
+    ['Assignee', 'assignee', 'asc'],
+  ])('a first click on %s requests sort=%s&order=%s', async (label, sort, order) => {
+    const fetchMock = await renderLoaded();
+
+    fireEvent.click(sortButton(label));
+
+    await waitFor(() =>
+      expect(requestedUrls(fetchMock)).toContain(`/api/tickets?sort=${sort}&order=${order}`),
+    );
+  });
+
+  it('renders rows in the order the server returns, without re-sorting them', async () => {
+    // Deliberately not sorted by subject: the table must show the server's order as is.
+    await renderLoaded(['/tickets'], (url) =>
+      url.includes('sort=subject') ? ticketsInOrder(7, 12, 9) : { tickets },
+    );
+
+    fireEvent.click(sortButton('Subject'));
+
+    await waitFor(() => expect(getRowIds()).toEqual([7, 12, 9]));
+  });
+
+  it('keeps the current rows, marked busy, while the next sort loads', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () => Response.json({ tickets }))
+      .mockImplementation(() => new Promise<Response>(() => {}));
+    renderWithRouter(<TicketsPage />, { initialEntries: ['/tickets'] });
+    await screen.findByText('Cannot log in');
+
+    fireEvent.click(sortButton('Priority'));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Sorting tickets…');
+    expect(getTable()).toHaveAttribute('aria-busy', 'true');
+    expect(getRowIds()).toEqual([12, 9, 7]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('requests the sort from the URL on load', async () => {
+    const fetchMock = await renderLoaded(['/tickets?sort=assignee&order=asc']);
+
+    expect(requestedUrls(fetchMock)).toEqual(['/api/tickets?sort=assignee&order=asc']);
+    expect(columnHeader('Assignee')).toHaveAttribute('aria-sort', 'ascending');
+  });
+
+  it('falls back to the default sort for invalid URL params', async () => {
+    const fetchMock = await renderLoaded(['/tickets?sort=bogus&order=asc']);
+
+    expect(requestedUrls(fetchMock)).toEqual(['/api/tickets?sort=lastMessageAt&order=desc']);
+    expect(columnHeader('Last activity')).toHaveAttribute('aria-sort', 'descending');
+  });
+
+  it('removes the URL params when going back to the default sort', async () => {
+    await renderLoaded(['/tickets?sort=subject&order=asc']);
+
+    fireEvent.click(sortButton('Last activity'));
+
+    await waitFor(() => expect(locationSearch()).toBeEmptyDOMElement());
+    expect(columnHeader('Last activity')).toHaveAttribute('aria-sort', 'descending');
   });
 });

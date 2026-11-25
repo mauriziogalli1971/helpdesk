@@ -89,10 +89,18 @@ async function createTicket(request: APIRequestContext, payload: InboundEmail) {
   return outcome.ticketId;
 }
 
-async function listTickets(adminRequest: APIRequestContext) {
-  const res = await adminRequest.get('/api/tickets');
-  expect(res.status()).toBe(200);
+/** `GET /api/tickets` (optionally with a query string, e.g. `?sort=subject&order=asc`). */
+async function listTickets(adminRequest: APIRequestContext, query = '') {
+  const res = await adminRequest.get(`/api/tickets${query}`);
+  expect(res.status(), `GET /api/tickets${query}`).toBe(200);
   return ((await res.json()) as ListTicketsResponse).tickets;
+}
+
+/** Subjects of `email`'s tickets in the order `GET /api/tickets${query}` returns them. */
+async function subjectsInOrder(adminRequest: APIRequestContext, email: string, query = '') {
+  return (await listTickets(adminRequest, query))
+    .filter((t) => t.studentEmail === email.toLowerCase())
+    .map((t) => t.subject);
 }
 
 async function getTicket(adminRequest: APIRequestContext, id: number) {
@@ -130,8 +138,34 @@ async function expectTicketListed(page: Page, ticket: TicketSummary) {
   await expect(cells.nth(2)).toContainText(ticket.studentName);
   await expect(cells.nth(2)).toContainText(ticket.studentEmail);
   await expect(cells.nth(3)).toHaveText('Open');
-  await expect(cells.nth(4)).toHaveText(String(ticket.messageCount));
-  await expect(cells.nth(5).locator('time')).toHaveAttribute('datetime', ticket.lastMessageAt);
+  // Webhook tickets are unclassified (the AI hasn't run) and unassigned.
+  await expect(cells.nth(4)).toHaveText('—');
+  await expect(cells.nth(5)).toHaveText('—');
+  await expect(cells.nth(6)).toHaveText('Unassigned');
+  await expect(cells.nth(7)).toHaveText(String(ticket.messageCount));
+  await expect(cells.nth(8).locator('time')).toHaveAttribute('datetime', ticket.lastMessageAt);
+  await expect(cells).toHaveCount(9);
+}
+
+/** The header cell of a /tickets column (carries `aria-sort`). */
+function columnHeader(page: Page, name: string) {
+  return page
+    .getByRole('table', { name: 'Tickets' })
+    .getByRole('columnheader', { name, exact: true });
+}
+
+/** Clicks the sort button in the header of a /tickets column. */
+async function sortBy(page: Page, name: string) {
+  await columnHeader(page, name).getByRole('button', { name, exact: true }).click();
+}
+
+/** Subject links of the /tickets rows from `email`, in table order. */
+function subjectsFrom(page: Page, email: string) {
+  return page
+    .getByRole('table', { name: 'Tickets' })
+    .getByRole('row')
+    .filter({ hasText: email })
+    .getByRole('link');
 }
 
 test.describe('Postmark webhook authentication', () => {
@@ -337,6 +371,84 @@ test.describe('Tickets API', () => {
 
     expect(res.status()).toBe(401);
   });
+
+  test('checks the session before validating the query', async ({ request }) => {
+    const res = await request.get('/api/tickets?sort=bogus');
+
+    expect(res.status()).toBe(401);
+  });
+});
+
+// The API returns the first 100 tickets of the requested order; a run creates far fewer,
+// so each test's own tickets are always in the response. Only their relative order is
+// asserted (other tests create tickets in the same DB). Nulls-last can't be covered here:
+// webhook tickets have no priority/category/assignee and nothing can set them yet.
+test.describe('Tickets API sorting', () => {
+  for (const query of ['?sort=bogus', '?order=up', '?sort=subject&sort=id']) {
+    test(`rejects ${query} with 400`, async ({ adminRequest }) => {
+      const res = await adminRequest.get(`/api/tickets${query}`);
+
+      expect(res.status()).toBe(400);
+      expect(await res.json()).toMatchObject({ error: 'Validation failed' });
+    });
+  }
+
+  test('sorts by subject case-insensitively in both directions', async ({
+    request,
+    adminRequest,
+  }) => {
+    const sender = newSender('api-sort');
+    const prefix = `Sort ${unique()}`;
+    const [a, b, c] = [`${prefix} A`, `${prefix} b`, `${prefix} C`];
+    for (const subject of [c, a, b]) {
+      await createTicket(request, newEmail(sender, { subject }).payload);
+    }
+
+    expect(await subjectsInOrder(adminRequest, sender.email, '?sort=subject&order=asc')).toEqual([
+      a,
+      b,
+      c,
+    ]);
+    expect(await subjectsInOrder(adminRequest, sender.email, '?sort=subject&order=desc')).toEqual([
+      c,
+      b,
+      a,
+    ]);
+  });
+
+  test('sorts by message count, most messages first', async ({ request, adminRequest }) => {
+    const sender = newSender('api-count');
+    const prefix = `Count ${unique()}`;
+    const busy = newEmail(sender, { subject: `${prefix} busy` });
+    await createTicket(request, busy.payload);
+    const reply = newEmail(sender, {
+      subject: `Re: ${busy.payload.Subject}`,
+      headers: [{ Name: 'In-Reply-To', Value: `<${busy.rfcMessageId}>` }],
+    });
+    expect((await deliver(request, reply.payload)).result).toBe('appended');
+    // Created last: newer activity and a higher id, so only the count puts `busy` first.
+    const quiet = newEmail(sender, { subject: `${prefix} quiet` });
+    await createTicket(request, quiet.payload);
+
+    expect(
+      await subjectsInOrder(adminRequest, sender.email, '?sort=messageCount&order=desc'),
+    ).toEqual([busy.payload.Subject, quiet.payload.Subject]);
+  });
+
+  test('defaults to the latest activity first', async ({ request, adminRequest }) => {
+    const sender = newSender('api-default');
+    const prefix = `Default ${unique()}`;
+    const [older, newer] = [`${prefix} A`, `${prefix} B`];
+    for (const subject of [older, newer]) {
+      await createTicket(request, newEmail(sender, { subject }).payload);
+    }
+
+    const byDefault = await subjectsInOrder(adminRequest, sender.email);
+    expect(byDefault).toEqual([newer, older]);
+    expect(
+      await subjectsInOrder(adminRequest, sender.email, '?sort=lastMessageAt&order=desc'),
+    ).toEqual(byDefault);
+  });
 });
 
 test.describe('Tickets page', () => {
@@ -353,5 +465,59 @@ test.describe('Tickets page', () => {
 
     await loginAs(page, agent);
     await expectTicketListed(page, ticket);
+  });
+
+  test('sorts by a column via the header, keeps it in the URL and across reloads', async ({
+    request,
+    adminPage: page,
+  }) => {
+    // Other tickets exist in the shared DB, so only the relative order of this
+    // sender's rows is asserted. Mixed case checks the sort is case-insensitive.
+    const sender = newSender('sort');
+    const prefix = `Sort ${unique()}`;
+    const [a, b, c] = [`${prefix} A`, `${prefix} b`, `${prefix} C`];
+    // Created C, A, b → newest activity first is b, A, C (differs from both subject orders).
+    for (const subject of [c, a, b]) {
+      await createTicket(request, newEmail(sender, { subject }).payload);
+    }
+    const subjects = subjectsFrom(page, sender.email);
+
+    await page.goto('/tickets');
+    await expect(columnHeader(page, 'Last activity')).toHaveAttribute('aria-sort', 'descending');
+    await expect(columnHeader(page, 'Subject')).toHaveAttribute('aria-sort', 'none');
+    await expect(subjects).toHaveText([b, a, c]);
+
+    await sortBy(page, 'Subject');
+    await expect(page).toHaveURL('/tickets?sort=subject&order=asc');
+    await expect(columnHeader(page, 'Subject')).toHaveAttribute('aria-sort', 'ascending');
+    await expect(columnHeader(page, 'Last activity')).toHaveAttribute('aria-sort', 'none');
+    await expect(subjects).toHaveText([a, b, c]);
+
+    await sortBy(page, 'Subject');
+    await expect(page).toHaveURL('/tickets?sort=subject&order=desc');
+    await expect(columnHeader(page, 'Subject')).toHaveAttribute('aria-sort', 'descending');
+    await expect(subjects).toHaveText([c, b, a]);
+
+    await page.reload();
+    await expect(page).toHaveURL('/tickets?sort=subject&order=desc');
+    await expect(columnHeader(page, 'Subject')).toHaveAttribute('aria-sort', 'descending');
+    await expect(subjects).toHaveText([c, b, a]);
+  });
+
+  test('falls back to the default sort for an invalid sort parameter', async ({
+    request,
+    adminPage: page,
+  }) => {
+    const sender = newSender('sort-bogus');
+    const prefix = `Bogus ${unique()}`;
+    const [first, second] = [`${prefix} A`, `${prefix} B`];
+    for (const subject of [first, second]) {
+      await createTicket(request, newEmail(sender, { subject }).payload);
+    }
+
+    await page.goto('/tickets?sort=bogus&order=asc');
+    await expect(columnHeader(page, 'Last activity')).toHaveAttribute('aria-sort', 'descending');
+    await expect(columnHeader(page, 'Subject')).toHaveAttribute('aria-sort', 'none');
+    await expect(subjectsFrom(page, sender.email)).toHaveText([second, first]);
   });
 });

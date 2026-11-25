@@ -1,13 +1,20 @@
-import { useQuery } from '@tanstack/react-query';
-import type { ListTicketsResponse } from '@ticket/shared';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import type { ListTicketsQuery, ListTicketsResponse } from '@ticket/shared';
 import { apiFetch } from '@/lib/api';
 
 const ticketsKey = ['tickets'] as const;
 
-/** Latest 100 tickets, most recent activity first (filters/pagination: task 5.2). */
-export function useTickets() {
+/**
+ * Up to 100 tickets, sorted by the server (filters/pagination: task 5.2). While a new
+ * sort loads, the previous rows stay visible (`isPlaceholderData`).
+ */
+export function useTickets(query: ListTicketsQuery) {
   return useQuery({
-    queryKey: ticketsKey,
-    queryFn: () => apiFetch<ListTicketsResponse>('/tickets'),
+    queryKey: [...ticketsKey, query],
+    queryFn: () =>
+      apiFetch<ListTicketsResponse>(
+        `/tickets?${new URLSearchParams({ sort: query.sort, order: query.order })}`,
+      ),
+    placeholderData: keepPreviousData,
   });
 }

@@ -79,12 +79,12 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 ## Phase 5 — Tickets: Core API & UI
 
 - [ ] 5.1 Seed script: demo tickets with message threads
-- [ ] 5.2 `GET /api/tickets` — filters (status, category, priority, assignee), search, sorting, pagination _(basic list done: latest 100 by last activity; filters/search/sorting/pagination pending)_
+- [ ] 5.2 `GET /api/tickets` — filters (status, category, priority, assignee), search, sorting, pagination _(sorting done: server-side, `?sort&order`, raw-SQL ordering; filters/search/pagination pending)_
 - [ ] 5.3 `GET /api/tickets/:id` — ticket with messages and assignee
 - [ ] 5.4 `PATCH /api/tickets/:id` — status, priority, category, assignee (sets `resolvedAt` on Resolved)
 - [ ] 5.5 Frontend: refine app shell (sidebar + sign-out exist; add header, user menu, switch to theme tokens)
-- [ ] 5.6 Frontend: ticket list with TanStack Table _(basic shadcn table on `TicketsPage`; TanStack Table pending)_
-- [ ] 5.7 Frontend: filter bar + sorting synced to URL query params
+- [x] 5.6 Frontend: ticket list with TanStack Table _(v9, `manualSorting` — server sorts all columns)_
+- [ ] 5.7 Frontend: filter bar + sorting synced to URL query params _(sorting synced to URL done; filter bar pending)_
 - [ ] 5.8 Frontend: pagination and empty/loading states _(empty/loading/error states done; pagination pending)_
 - [ ] 5.9 Frontend: ticket detail — message thread
 - [ ] 5.10 Frontend: ticket detail — metadata sidebar with editable status/priority/category/assignee

@@ -138,6 +138,38 @@ export interface ListTicketsResponse {
   tickets: TicketSummary[];
 }
 
+/** Columns `GET /api/tickets` can sort by (also the tickets table's column ids). */
+export const TICKET_SORT_COLUMNS = [
+  'id',
+  'subject',
+  'from',
+  'status',
+  'priority',
+  'category',
+  'assignee',
+  'messageCount',
+  'lastMessageAt',
+] as const;
+
+export type TicketSortColumn = (typeof TICKET_SORT_COLUMNS)[number];
+
+export const SORT_ORDERS = ['asc', 'desc'] as const;
+
+export type SortOrder = (typeof SORT_ORDERS)[number];
+
+/**
+ * Query string of `GET /api/tickets`. Defaults to the most recent activity first.
+ * Text sorts ignore case; tickets without a priority/category/assignee always come last.
+ */
+export const listTicketsQuerySchema = z.object({
+  sort: z.enum(TICKET_SORT_COLUMNS).default('lastMessageAt'),
+  order: z.enum(SORT_ORDERS).default('desc'),
+});
+
+export type ListTicketsQuery = z.infer<typeof listTicketsQuerySchema>;
+
+export const DEFAULT_TICKETS_QUERY: ListTicketsQuery = listTicketsQuerySchema.parse({});
+
 /** Response of `POST /api/webhooks/postmark` (always 200, so Postmark doesn't retry). */
 export type InboundWebhookResponse =
   | { result: 'created' | 'appended'; ticketId: number }
