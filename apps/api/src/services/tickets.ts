@@ -2,6 +2,7 @@ import {
   NOT_SET,
   type Category,
   type ListTicketsQuery,
+  type ListTicketsResponse,
   type Priority,
   type SortOrder,
   type TicketSortColumn,
@@ -10,9 +11,6 @@ import {
 } from '@ticket/shared';
 import { prisma } from '../db/prisma.js';
 import { Prisma } from '../generated/prisma/client.js';
-
-/** Pagination comes with task 5.8. */
-export const LIST_LIMIT = 100;
 
 /**
  * ORDER BY expression per sort column, for `ticket t LEFT JOIN "user" u`.
@@ -79,29 +77,42 @@ export function ticketWhereSql(query: ListTicketsQuery, userId: string): Prisma.
     : Prisma.empty;
 }
 
-/** The id query: filtered, nulls last in both directions, newest ticket first on ties. */
+/** Shared by the id and count queries, so both always see the same rows. */
+const FROM_TICKETS = Prisma.sql`FROM "ticket" t LEFT JOIN "user" u ON u."id" = t."assigneeId"`;
+
+/**
+ * The id query for one page: filtered, nulls last in both directions, newest ticket first on
+ * ties (a total order, so pages never overlap or skip rows).
+ */
 export function ticketIdsQuery(query: ListTicketsQuery, userId: string): Prisma.Sql {
   return Prisma.sql`
-    SELECT t."id" FROM "ticket" t
-    LEFT JOIN "user" u ON u."id" = t."assigneeId"
+    SELECT t."id" ${FROM_TICKETS}
     ${ticketWhereSql(query, userId)}
     ORDER BY ${ORDER_BY[query.sort]} ${DIRECTION[query.order]} NULLS LAST, t."id" DESC
-    LIMIT ${LIST_LIMIT}`;
+    LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}`;
+}
+
+/** Number of tickets matching the filters, across all pages. */
+export function ticketCountQuery(query: ListTicketsQuery, userId: string): Prisma.Sql {
+  return Prisma.sql`SELECT count(*)::int AS "total" ${FROM_TICKETS} ${ticketWhereSql(query, userId)}`;
 }
 
 /**
- * Up to `LIST_LIMIT` tickets matching the query's filters, in the requested order.
- * `userId` (the caller) resolves `assignee=me`.
+ * One page of tickets matching the query's filters, in the requested order, plus the total.
+ * `userId` (the caller) resolves `assignee=me`. A page past the end has no tickets.
  */
 export async function listTickets(
   query: ListTicketsQuery,
   { userId }: { userId: string },
-): Promise<TicketSummary[]> {
-  // Step 1: filter + order (raw SQL). Step 2: the data (typed Prisma query).
-  const ids = (await prisma.$queryRaw<{ id: number }[]>(ticketIdsQuery(query, userId))).map(
-    (r) => r.id,
-  );
-  if (ids.length === 0) return [];
+): Promise<ListTicketsResponse> {
+  // Step 1: filter + order + page, and the total (raw SQL). Step 2: the data (typed Prisma).
+  const [idRows, countRows] = await Promise.all([
+    prisma.$queryRaw<{ id: number }[]>(ticketIdsQuery(query, userId)),
+    prisma.$queryRaw<{ total: number }[]>(ticketCountQuery(query, userId)),
+  ]);
+  const ids = idRows.map((r) => r.id);
+  const page = { total: countRows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize };
+  if (ids.length === 0) return { tickets: [], ...page };
 
   const tickets = await prisma.ticket.findMany({
     where: { id: { in: ids } },
@@ -122,7 +133,7 @@ export async function listTickets(
 
   const byId = new Map(tickets.map((t) => [t.id, t]));
   // A ticket deleted between the two queries is simply skipped.
-  return ids.flatMap((id) => {
+  const summaries = ids.flatMap((id) => {
     const t = byId.get(id);
     if (!t) return [];
     return {
@@ -139,4 +150,5 @@ export async function listTickets(
       lastMessageAt: t.lastMessageAt.toISOString(),
     } satisfies TicketSummary;
   });
+  return { tickets: summaries, ...page };
 }

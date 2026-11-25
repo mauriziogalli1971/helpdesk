@@ -49,6 +49,12 @@ const tickets: ListTicketsResponse['tickets'] = [
   },
 ];
 
+/** A one-page list response (defaults: page 1 of 25, total = the rows given). */
+const listResponse = (
+  rows: ListTicketsResponse['tickets'],
+  paging: Partial<Omit<ListTicketsResponse, 'tickets'>> = {},
+): ListTicketsResponse => ({ tickets: rows, total: rows.length, page: 1, pageSize: 25, ...paging });
+
 type Respond = () => Response | Promise<Response>;
 
 /** Stubs fetch: responses are used in order, the last one repeats. */
@@ -81,7 +87,7 @@ const locationSearch = () => screen.getByLabelText('Location search');
 
 /** Fixtures by id, so a test can answer a request with any order. */
 const byId = new Map(tickets.map((t) => [t.id, t]));
-const ticketsInOrder = (...ids: number[]) => ({ tickets: ids.map((id) => byId.get(id)) });
+const ticketsInOrder = (...ids: number[]) => listResponse(ids.map((id) => byId.get(id)!));
 
 /** URLs the page has requested, in order. */
 const requestedUrls = (fetchMock: ReturnType<typeof mockFetch>) =>
@@ -93,7 +99,7 @@ const requestedUrls = (fetchMock: ReturnType<typeof mockFetch>) =>
  */
 async function renderLoaded(
   initialEntries = ['/tickets'],
-  respond: (url: string) => unknown = () => ({ tickets }),
+  respond: (url: string) => unknown = () => listResponse(tickets),
 ) {
   const fetchMock = vi
     .spyOn(globalThis, 'fetch')
@@ -123,14 +129,14 @@ describe('TicketsPage', () => {
   });
 
   it('requests the default sort and renders one row per ticket, in the order returned', async () => {
-    const fetchMock = mockFetch(json({ tickets }));
+    const fetchMock = mockFetch(json(listResponse(tickets)));
 
     renderWithRouter(<TicketsPage />);
 
     await screen.findByText('Cannot log in');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/tickets?sort=lastMessageAt&order=desc',
+      '/api/tickets?sort=lastMessageAt&order=desc&page=1&pageSize=25',
       expect.objectContaining({ credentials: 'same-origin' }),
     );
     expect(getTable()).toHaveAttribute('aria-busy', 'false');
@@ -186,7 +192,7 @@ describe('TicketsPage', () => {
   });
 
   it('links each subject to the ticket detail page', async () => {
-    mockFetch(json({ tickets }));
+    mockFetch(json(listResponse(tickets)));
 
     renderWithRouter(<TicketsPage />);
 
@@ -197,7 +203,7 @@ describe('TicketsPage', () => {
   });
 
   it('shows an empty state when there are no tickets', async () => {
-    mockFetch(json({ tickets: [] }));
+    mockFetch(json(listResponse([])));
 
     renderWithRouter(<TicketsPage />);
 
@@ -234,7 +240,9 @@ describe('TicketsPage sorting', () => {
   it('requests the latest activity first by default and marks that column', async () => {
     const fetchMock = await renderLoaded();
 
-    expect(requestedUrls(fetchMock)).toEqual(['/api/tickets?sort=lastMessageAt&order=desc']);
+    expect(requestedUrls(fetchMock)).toEqual([
+      '/api/tickets?sort=lastMessageAt&order=desc&page=1&pageSize=25',
+    ]);
     expect(getRowIds()).toEqual([12, 9, 7]);
     expect(columnHeader('Last activity')).toHaveAttribute('aria-sort', 'descending');
     expect(columnHeader('Subject')).toHaveAttribute('aria-sort', 'none');
@@ -246,7 +254,9 @@ describe('TicketsPage sorting', () => {
 
     fireEvent.click(sortButton('Subject'));
     await waitFor(() =>
-      expect(requestedUrls(fetchMock)).toContain('/api/tickets?sort=subject&order=asc'),
+      expect(requestedUrls(fetchMock)).toContain(
+        '/api/tickets?sort=subject&order=asc&page=1&pageSize=25',
+      ),
     );
     expect(columnHeader('Subject')).toHaveAttribute('aria-sort', 'ascending');
     expect(columnHeader('Last activity')).toHaveAttribute('aria-sort', 'none');
@@ -254,7 +264,9 @@ describe('TicketsPage sorting', () => {
 
     fireEvent.click(sortButton('Subject'));
     await waitFor(() =>
-      expect(requestedUrls(fetchMock)).toContain('/api/tickets?sort=subject&order=desc'),
+      expect(requestedUrls(fetchMock)).toContain(
+        '/api/tickets?sort=subject&order=desc&page=1&pageSize=25',
+      ),
     );
     expect(columnHeader('Subject')).toHaveAttribute('aria-sort', 'descending');
     expect(locationSearch()).toHaveTextContent('?sort=subject&order=desc');
@@ -274,14 +286,16 @@ describe('TicketsPage sorting', () => {
     fireEvent.click(sortButton(label));
 
     await waitFor(() =>
-      expect(requestedUrls(fetchMock)).toContain(`/api/tickets?sort=${sort}&order=${order}`),
+      expect(requestedUrls(fetchMock)).toContain(
+        `/api/tickets?sort=${sort}&order=${order}&page=1&pageSize=25`,
+      ),
     );
   });
 
   it('renders rows in the order the server returns, without re-sorting them', async () => {
     // Deliberately not sorted by subject: the table must show the server's order as is.
     await renderLoaded(['/tickets'], (url) =>
-      url.includes('sort=subject') ? ticketsInOrder(7, 12, 9) : { tickets },
+      url.includes('sort=subject') ? ticketsInOrder(7, 12, 9) : listResponse(tickets),
     );
 
     fireEvent.click(sortButton('Subject'));
@@ -292,7 +306,7 @@ describe('TicketsPage sorting', () => {
   it('keeps the current rows, marked busy, while the next sort loads', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
-      .mockImplementationOnce(async () => Response.json({ tickets }))
+      .mockImplementationOnce(async () => Response.json(listResponse(tickets)))
       .mockImplementation(() => new Promise<Response>(() => {}));
     renderWithRouter(<TicketsPage />, { initialEntries: ['/tickets'] });
     await screen.findByText('Cannot log in');
@@ -308,21 +322,27 @@ describe('TicketsPage sorting', () => {
   it('requests the sort from the URL on load', async () => {
     const fetchMock = await renderLoaded(['/tickets?sort=assignee&order=asc']);
 
-    expect(requestedUrls(fetchMock)).toEqual(['/api/tickets?sort=assignee&order=asc']);
+    expect(requestedUrls(fetchMock)).toEqual([
+      '/api/tickets?sort=assignee&order=asc&page=1&pageSize=25',
+    ]);
     expect(columnHeader('Assignee')).toHaveAttribute('aria-sort', 'ascending');
   });
 
   it('falls back to the default sort for invalid URL params', async () => {
     const fetchMock = await renderLoaded(['/tickets?sort=bogus&order=sideways']);
 
-    expect(requestedUrls(fetchMock)).toEqual(['/api/tickets?sort=lastMessageAt&order=desc']);
+    expect(requestedUrls(fetchMock)).toEqual([
+      '/api/tickets?sort=lastMessageAt&order=desc&page=1&pageSize=25',
+    ]);
     expect(columnHeader('Last activity')).toHaveAttribute('aria-sort', 'descending');
   });
 
   it('drops only the invalid field: a valid order next to a bad column is kept', async () => {
     const fetchMock = await renderLoaded(['/tickets?sort=bogus&order=asc']);
 
-    expect(requestedUrls(fetchMock)).toEqual(['/api/tickets?sort=lastMessageAt&order=asc']);
+    expect(requestedUrls(fetchMock)).toEqual([
+      '/api/tickets?sort=lastMessageAt&order=asc&page=1&pageSize=25',
+    ]);
     expect(columnHeader('Last activity')).toHaveAttribute('aria-sort', 'ascending');
   });
 
@@ -363,7 +383,7 @@ describe('TicketsPage filters', () => {
 
     await waitFor(() =>
       expect(requestedUrls(fetchMock)).toContain(
-        `/api/tickets?sort=lastMessageAt&order=desc&${param}`,
+        `/api/tickets?sort=lastMessageAt&order=desc&${param}&page=1&pageSize=25`,
       ),
     );
     expect(locationSearch()).toHaveTextContent(`?${param}`);
@@ -376,7 +396,9 @@ describe('TicketsPage filters', () => {
     await chooseFilter('Status', 'All statuses');
 
     await waitFor(() => expect(locationSearch()).toBeEmptyDOMElement());
-    expect(requestedUrls(fetchMock).at(-1)).toBe('/api/tickets?sort=lastMessageAt&order=desc');
+    expect(requestedUrls(fetchMock).at(-1)).toBe(
+      '/api/tickets?sort=lastMessageAt&order=desc&page=1&pageSize=25',
+    );
   });
 
   it('searches once typing pauses, not on every keystroke', async () => {
@@ -390,8 +412,8 @@ describe('TicketsPage filters', () => {
 
     await waitFor(() =>
       expect(requestedUrls(fetchMock)).toEqual([
-        '/api/tickets?sort=lastMessageAt&order=desc',
-        '/api/tickets?sort=lastMessageAt&order=desc&q=login',
+        '/api/tickets?sort=lastMessageAt&order=desc&page=1&pageSize=25',
+        '/api/tickets?sort=lastMessageAt&order=desc&q=login&page=1&pageSize=25',
       ]),
     );
     expect(locationSearch()).toHaveTextContent('?q=login');
@@ -405,7 +427,7 @@ describe('TicketsPage filters', () => {
     ]);
 
     expect(requestedUrls(fetchMock)).toEqual([
-      '/api/tickets?sort=subject&order=asc&status=resolved&assignee=me&q=refund',
+      '/api/tickets?sort=subject&order=asc&status=resolved&assignee=me&q=refund&page=1&pageSize=25',
     ]);
     expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('Resolved');
     expect(screen.getByRole('combobox', { name: 'Assignee' })).toHaveTextContent('Assigned to me');
@@ -416,7 +438,7 @@ describe('TicketsPage filters', () => {
     const fetchMock = await renderLoaded(['/tickets?status=pending&priority=low']);
 
     expect(requestedUrls(fetchMock)).toEqual([
-      '/api/tickets?sort=lastMessageAt&order=desc&priority=low',
+      '/api/tickets?sort=lastMessageAt&order=desc&priority=low&page=1&pageSize=25',
     ]);
     expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('All statuses');
   });
@@ -427,7 +449,9 @@ describe('TicketsPage filters', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
 
     await waitFor(() => expect(locationSearch()).toHaveTextContent('?sort=subject&order=asc'));
-    expect(requestedUrls(fetchMock).at(-1)).toBe('/api/tickets?sort=subject&order=asc');
+    expect(requestedUrls(fetchMock).at(-1)).toBe(
+      '/api/tickets?sort=subject&order=asc&page=1&pageSize=25',
+    );
     expect(searchBox()).toHaveValue('');
     expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('All statuses');
     expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
@@ -441,7 +465,9 @@ describe('TicketsPage filters', () => {
 
   it('shows a "no match" empty state with its own Clear filters button', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
-      Response.json(String(url).includes('status=closed') ? { tickets: [] } : { tickets }),
+      Response.json(
+        String(url).includes('status=closed') ? listResponse([]) : listResponse(tickets),
+      ),
     );
     renderWithRouter(
       <>
@@ -460,5 +486,149 @@ describe('TicketsPage filters', () => {
 
     expect(await screen.findByText('Cannot log in')).toBeInTheDocument();
     expect(locationSearch()).toBeEmptyDOMElement();
+  });
+});
+
+/** A server with `total` matching tickets: echoes the requested page and page size. */
+const pagedServer = (total: number) => (url: string) => {
+  const search = new URL(url, 'http://localhost').searchParams;
+  return listResponse(tickets, {
+    total,
+    page: Number(search.get('page')),
+    pageSize: Number(search.get('pageSize')) as ListTicketsResponse['pageSize'],
+  });
+};
+
+const pager = () => screen.getByRole('navigation', { name: 'Pagination' });
+const pagerButton = (name: string) => within(pager()).getByRole('button', { name });
+
+describe('TicketsPage pagination', () => {
+  it('requests the first page of 25 and shows the range and page count', async () => {
+    const fetchMock = await renderLoaded(['/tickets'], pagedServer(60));
+
+    expect(requestedUrls(fetchMock)).toEqual([
+      '/api/tickets?sort=lastMessageAt&order=desc&page=1&pageSize=25',
+    ]);
+    expect(pager()).toHaveTextContent('Showing 1–3 of 60');
+    expect(pager()).toHaveTextContent('Page 1 of 3');
+    expect(pagerButton('First page')).toBeDisabled();
+    expect(pagerButton('Previous page')).toBeDisabled();
+    expect(pagerButton('Next page')).toBeEnabled();
+    expect(pagerButton('Last page')).toBeEnabled();
+  });
+
+  it('Next requests page 2 and writes it to the URL', async () => {
+    const fetchMock = await renderLoaded(['/tickets'], pagedServer(60));
+
+    fireEvent.click(pagerButton('Next page'));
+
+    await waitFor(() => expect(pager()).toHaveTextContent('Page 2 of 3'));
+    expect(requestedUrls(fetchMock).at(-1)).toBe(
+      '/api/tickets?sort=lastMessageAt&order=desc&page=2&pageSize=25',
+    );
+    expect(locationSearch()).toHaveTextContent('?page=2');
+    expect(pager()).toHaveTextContent('Showing 26–28 of 60');
+    expect(pagerButton('Previous page')).toBeEnabled();
+  });
+
+  it('Last goes to the last page, where Next and Last are disabled; First goes back', async () => {
+    await renderLoaded(['/tickets'], pagedServer(60));
+
+    fireEvent.click(pagerButton('Last page'));
+
+    await waitFor(() => expect(pager()).toHaveTextContent('Page 3 of 3'));
+    expect(locationSearch()).toHaveTextContent('?page=3');
+    expect(pagerButton('Next page')).toBeDisabled();
+    expect(pagerButton('Last page')).toBeDisabled();
+
+    fireEvent.click(pagerButton('First page'));
+
+    await waitFor(() => expect(pager()).toHaveTextContent('Page 1 of 3'));
+    expect(locationSearch()).toBeEmptyDOMElement();
+  });
+
+  it('requests the page and page size from the URL on load', async () => {
+    const fetchMock = await renderLoaded(['/tickets?page=2&pageSize=10'], pagedServer(60));
+
+    expect(requestedUrls(fetchMock)).toEqual([
+      '/api/tickets?sort=lastMessageAt&order=desc&page=2&pageSize=10',
+    ]);
+    expect(pager()).toHaveTextContent('Page 2 of 6');
+    expect(screen.getByRole('combobox', { name: 'Rows per page' })).toHaveTextContent('10');
+  });
+
+  it('a new page size starts again at page 1', async () => {
+    // From page 3 of 25, TanStack's own rule (keep the top row) would land on page 2 of 50.
+    const fetchMock = await renderLoaded(['/tickets?page=3'], pagedServer(60));
+
+    await chooseFilter('Rows per page', '50');
+
+    await waitFor(() => expect(pager()).toHaveTextContent('Page 1 of 2'));
+    expect(requestedUrls(fetchMock).at(-1)).toBe(
+      '/api/tickets?sort=lastMessageAt&order=desc&page=1&pageSize=50',
+    );
+    expect(locationSearch()).toHaveTextContent('?pageSize=50');
+  });
+
+  it.each([
+    ['a sort change', () => fireEvent.click(sortButton('Subject'))],
+    ['a filter change', () => chooseFilter('Status', 'Open')],
+    ['Clear filters', () => fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))],
+  ])('%s starts again at page 1', async (_name, change) => {
+    const fetchMock = await renderLoaded(['/tickets?page=3&q=log'], pagedServer(60));
+
+    await change();
+
+    await waitFor(() => expect(requestedUrls(fetchMock)).toHaveLength(2));
+    expect(requestedUrls(fetchMock).at(-1)).toMatch(/&page=1&pageSize=25$/);
+    expect(locationSearch()).not.toHaveTextContent('page=');
+  });
+
+  it('shows an empty page past the end, with a link back to the first page', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const page = Number(new URL(String(url), 'http://localhost').searchParams.get('page'));
+      return Response.json(listResponse(page > 3 ? [] : tickets, { total: 60, page }));
+    });
+    renderWithRouter(
+      <>
+        <TicketsPage />
+        <LocationProbe />
+      </>,
+      { initialEntries: ['/tickets?page=9'] },
+    );
+
+    const table = getTable();
+    expect(await within(table).findByText('This page is empty.')).toBeInTheDocument();
+    expect(pager()).toHaveTextContent('60 tickets');
+    expect(pager()).toHaveTextContent('Page 9 of 3');
+
+    fireEvent.click(within(table).getByRole('button', { name: 'Go to first page' }));
+
+    expect(await screen.findByText('Cannot log in')).toBeInTheDocument();
+    expect(locationSearch()).toBeEmptyDOMElement();
+  });
+
+  it('disables the pager while the next page loads', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () => Response.json(listResponse(tickets, { total: 60 })))
+      .mockImplementation(() => new Promise<Response>(() => {}));
+    renderWithRouter(<TicketsPage />, { initialEntries: ['/tickets'] });
+    await screen.findByText('Cannot log in');
+
+    fireEvent.click(pagerButton('Next page'));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Updating tickets…');
+    for (const name of ['First page', 'Previous page', 'Next page', 'Last page']) {
+      expect(pagerButton(name)).toBeDisabled();
+    }
+    // The range still describes the rows on screen.
+    expect(pager()).toHaveTextContent('Showing 1–3 of 60');
+  });
+
+  it('shows no pager while the first page loads', async () => {
+    mockFetch(() => new Promise<Response>(() => {}));
+    renderWithRouter(<TicketsPage />);
+
+    expect(screen.queryByRole('navigation', { name: 'Pagination' })).not.toBeInTheDocument();
   });
 });

@@ -4,7 +4,7 @@ import { listTicketsQuerySchema, TICKET_SORT_COLUMNS } from '@ticket/shared';
 // The service imports the Prisma client, which needs DATABASE_URL; these tests never query.
 vi.mock('../db/prisma.js', () => ({ prisma: {} }));
 
-const { DIRECTION, LIST_LIMIT, ORDER_BY, escapeLike, ticketIdsQuery, ticketWhereSql } =
+const { DIRECTION, ORDER_BY, escapeLike, ticketCountQuery, ticketIdsQuery, ticketWhereSql } =
   await import('./tickets.js');
 
 const USER_ID = 'user-1';
@@ -38,9 +38,10 @@ describe('ticketIdsQuery', () => {
 
     expect(sqlText(query)).toBe(
       'SELECT t."id" FROM "ticket" t LEFT JOIN "user" u ON u."id" = t."assigneeId" ' +
-        'ORDER BY t."priority" DESC NULLS LAST, t."id" DESC LIMIT $1',
+        'ORDER BY t."priority" DESC NULLS LAST, t."id" DESC LIMIT $1 OFFSET $2',
     );
-    expect(query.values).toEqual([LIST_LIMIT]);
+    // Default page: the first 25.
+    expect(query.values).toEqual([25, 0]);
   });
 
   it('puts the filters between the join and the order, limit last', () => {
@@ -49,9 +50,35 @@ describe('ticketIdsQuery', () => {
     expect(sqlText(query)).toBe(
       'SELECT t."id" FROM "ticket" t LEFT JOIN "user" u ON u."id" = t."assigneeId" ' +
         'WHERE t."status" = $1::"Status" AND (t."subject" ILIKE $2 OR t."studentName" ILIKE $3 OR t."studentEmail" ILIKE $4) ' +
-        'ORDER BY t."lastMessageAt" DESC NULLS LAST, t."id" DESC LIMIT $5',
+        'ORDER BY t."lastMessageAt" DESC NULLS LAST, t."id" DESC LIMIT $5 OFFSET $6',
     );
-    expect(query.values).toEqual(['open', '%login%', '%login%', '%login%', LIST_LIMIT]);
+    expect(query.values).toEqual(['open', '%login%', '%login%', '%login%', 25, 0]);
+  });
+
+  it('pages with bound LIMIT / OFFSET', () => {
+    expect(ticketIdsQuery(q({ page: '3', pageSize: '10' }), USER_ID).values).toEqual([10, 20]);
+    expect(ticketIdsQuery(q({ page: '1', pageSize: '100' }), USER_ID).values).toEqual([100, 0]);
+  });
+});
+
+describe('ticketCountQuery', () => {
+  it('counts with the same FROM and WHERE as the id query, without order or paging', () => {
+    const input = { status: 'open', assignee: 'me', q: 'login', page: '4', sort: 'subject' };
+    const count = ticketCountQuery(q(input), USER_ID);
+    const where = ticketWhereSql(q(input), USER_ID);
+
+    expect(sqlText(count)).toBe(
+      'SELECT count(*)::int AS "total" FROM "ticket" t LEFT JOIN "user" u ON u."id" = t."assigneeId" ' +
+        sqlText(where),
+    );
+    expect(count.values).toEqual(where.values);
+    expect(sqlText(count)).not.toMatch(/ORDER BY|LIMIT|OFFSET/);
+  });
+
+  it('has no WHERE without filters', () => {
+    expect(sqlText(ticketCountQuery(q(), USER_ID))).toBe(
+      'SELECT count(*)::int AS "total" FROM "ticket" t LEFT JOIN "user" u ON u."id" = t."assigneeId"',
+    );
   });
 
   it('uses ASC for ascending order', () => {
@@ -119,13 +146,28 @@ describe('escapeLike', () => {
 });
 
 describe('listTicketsQuerySchema', () => {
-  it('defaults to the latest activity first', () => {
-    expect(listTicketsQuerySchema.parse({})).toEqual({ sort: 'lastMessageAt', order: 'desc' });
+  it('defaults to the latest activity first, first page of 25', () => {
+    expect(listTicketsQuerySchema.parse({})).toEqual({
+      sort: 'lastMessageAt',
+      order: 'desc',
+      page: 1,
+      pageSize: 25,
+    });
+  });
+
+  it('coerces page and pageSize from the query string', () => {
+    expect(listTicketsQuerySchema.parse({ page: '3', pageSize: '50' })).toMatchObject({
+      page: 3,
+      pageSize: 50,
+    });
   });
 
   it('accepts every sort column in both orders', () => {
     for (const sort of TICKET_SORT_COLUMNS) {
-      expect(listTicketsQuerySchema.parse({ sort, order: 'asc' })).toEqual({ sort, order: 'asc' });
+      expect(listTicketsQuerySchema.parse({ sort, order: 'asc' })).toMatchObject({
+        sort,
+        order: 'asc',
+      });
     }
   });
 
@@ -141,6 +183,8 @@ describe('listTicketsQuerySchema', () => {
     ).toEqual({
       sort: 'lastMessageAt',
       order: 'desc',
+      page: 1,
+      pageSize: 25,
       status: 'open',
       priority: 'none',
       category: 'none',
@@ -161,6 +205,15 @@ describe('listTicketsQuerySchema', () => {
     { status: 'none' },
     { q: 'x'.repeat(201) },
     { status: ['open', 'closed'] },
+    { page: '0' },
+    { page: '-1' },
+    { page: '1.5' },
+    { page: 'abc' },
+    { page: '' },
+    { page: '10001' },
+    { page: ['1', '2'] },
+    { pageSize: '30' },
+    { pageSize: '0' },
     { sort: 'bogus' },
     { sort: 'subject; DROP TABLE ticket' },
     { order: 'up' },

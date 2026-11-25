@@ -22,7 +22,25 @@ describe('parseTicketsQuery', () => {
       category: undefined,
       assignee: undefined,
       q: undefined,
+      page: 1,
+      pageSize: 25,
     });
+  });
+
+  it('reads page and pageSize, each falling back on its own', () => {
+    expect(parseTicketsQuery(params('page=3&pageSize=50'))).toMatchObject({
+      page: 3,
+      pageSize: 50,
+    });
+    expect(parseTicketsQuery(params('page=0&pageSize=50'))).toMatchObject({
+      page: 1,
+      pageSize: 50,
+    });
+    expect(parseTicketsQuery(params('page=2&pageSize=30'))).toMatchObject({
+      page: 2,
+      pageSize: 25,
+    });
+    expect(parseTicketsQuery(params('page=abc'))).toMatchObject({ page: 1 });
   });
 
   it('reads sort, filters and search', () => {
@@ -77,6 +95,13 @@ describe('writeTicketsQuery', () => {
     expect(next.toString()).toBe('tab=mine&sort=assignee&order=asc&status=open&q=login');
   });
 
+  it('writes a non-default page and page size, and drops the defaults', () => {
+    expect(writeTicketsQuery(params(''), query({ page: 3, pageSize: 50 })).toString()).toBe(
+      'page=3&pageSize=50',
+    );
+    expect(writeTicketsQuery(params('page=3&pageSize=50'), query({})).toString()).toBe('');
+  });
+
   it('removes the params for the default sort and absent filters', () => {
     const next = writeTicketsQuery(
       params('sort=subject&order=asc&status=open&q=x&tab=mine'),
@@ -112,22 +137,24 @@ describe('writeTicketsQuery', () => {
 });
 
 describe('toRequestParams', () => {
-  it('always sends sort and order, plus the defined filters', () => {
-    expect(toRequestParams(DEFAULT_TICKETS_QUERY).toString()).toBe('sort=lastMessageAt&order=desc');
+  it('always sends sort, order and paging, plus the defined filters', () => {
+    expect(toRequestParams(DEFAULT_TICKETS_QUERY).toString()).toBe(
+      'sort=lastMessageAt&order=desc&page=1&pageSize=25',
+    );
     expect(
-      toRequestParams({ ...DEFAULT_TICKETS_QUERY, priority: 'none', q: 'a b' }).toString(),
-    ).toBe('sort=lastMessageAt&order=desc&priority=none&q=a+b');
+      toRequestParams({ ...DEFAULT_TICKETS_QUERY, priority: 'none', q: 'a b', page: 2 }).toString(),
+    ).toBe('sort=lastMessageAt&order=desc&priority=none&q=a+b&page=2&pageSize=25');
   });
 });
 
 describe('filters helpers', () => {
-  it('hasActiveFilters ignores the sort', () => {
-    expect(hasActiveFilters({ sort: 'subject', order: 'asc' })).toBe(false);
+  it('hasActiveFilters ignores the sort and paging', () => {
+    expect(hasActiveFilters({ ...DEFAULT_TICKETS_QUERY, sort: 'subject', page: 3 })).toBe(false);
     expect(hasActiveFilters({ ...DEFAULT_TICKETS_QUERY, assignee: 'me' })).toBe(true);
     expect(hasActiveFilters({ ...DEFAULT_TICKETS_QUERY, q: 'x' })).toBe(true);
   });
 
-  it('clearFilters keeps only the sort', () => {
+  it('clearFilters keeps the sort and page size, back on page 1', () => {
     expect(
       clearFilters({
         sort: 'subject',
@@ -135,16 +162,18 @@ describe('filters helpers', () => {
         status: TicketStatus.Closed,
         q: 'x',
         assignee: 'me',
+        page: 4,
+        pageSize: 50,
       }),
-    ).toEqual({ sort: 'subject', order: 'asc' });
+    ).toEqual({ sort: 'subject', order: 'asc', page: 1, pageSize: 50 });
   });
 });
 
 describe('sorting state conversion', () => {
   it('round-trips the sort through TanStack sorting state', () => {
-    const query = { sort: 'assignee', order: 'asc' } as const;
+    const query = { ...DEFAULT_TICKETS_QUERY, sort: 'assignee', order: 'asc' } as const;
     expect(toSortingState(query)).toEqual([{ id: 'assignee', desc: false }]);
-    expect(fromSortingState(toSortingState(query))).toEqual(query);
+    expect(fromSortingState(toSortingState(query))).toEqual({ sort: 'assignee', order: 'asc' });
   });
 
   it('maps an empty or unknown sorting state to the default sort', () => {

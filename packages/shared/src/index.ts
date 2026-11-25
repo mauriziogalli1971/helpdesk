@@ -135,7 +135,12 @@ export interface TicketSummary {
 }
 
 export interface ListTicketsResponse {
+  /** The requested page of matching tickets (empty past the last page). */
   tickets: TicketSummary[];
+  /** Number of tickets matching the filters, across all pages. */
+  total: number;
+  page: number;
+  pageSize: PageSize;
 }
 
 /** Columns `GET /api/tickets` can sort by (also the tickets table's column ids). */
@@ -164,6 +169,16 @@ export const ASSIGNEE_FILTERS = ['me', 'unassigned'] as const;
 
 export type AssigneeFilter = (typeof ASSIGNEE_FILTERS)[number];
 
+/** Rows-per-page choices for the tickets list. */
+export const PAGE_SIZES = [10, 25, 50, 100] as const;
+
+export type PageSize = (typeof PAGE_SIZES)[number];
+
+export const DEFAULT_PAGE_SIZE: PageSize = 25;
+
+/** Highest accepted `page` (keeps OFFSET bounded). */
+export const MAX_PAGE = 10_000;
+
 /** Longest accepted search text (`q`). */
 export const MAX_TICKET_SEARCH_LENGTH = 200;
 
@@ -172,6 +187,7 @@ export const MAX_TICKET_SEARCH_LENGTH = 200;
  * Text sorts ignore case; tickets without a priority/category/assignee always come last.
  * Filters are optional (absent = all) and combine with AND; `q` searches subject,
  * student name and student email (case-insensitive substring; blank = no search).
+ * `page` (1-based) and `pageSize` paginate; a page past the end returns no tickets.
  */
 export const listTicketsQuerySchema = z.object({
   sort: z.enum(TICKET_SORT_COLUMNS).default('lastMessageAt'),
@@ -186,6 +202,9 @@ export const listTicketsQuerySchema = z.object({
     .max(MAX_TICKET_SEARCH_LENGTH)
     .transform((v) => v || undefined)
     .optional(),
+  // Query-string values are strings, so these coerce ('' → 0 and fails min(1)).
+  page: z.coerce.number().int().min(1).max(MAX_PAGE).default(1),
+  pageSize: z.coerce.number().pipe(z.literal(PAGE_SIZES)).default(DEFAULT_PAGE_SIZE),
 });
 
 export type ListTicketsQuery = z.infer<typeof listTicketsQuerySchema>;

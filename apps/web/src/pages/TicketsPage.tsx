@@ -2,16 +2,19 @@ import { Link, useSearchParams } from 'react-router';
 import {
   createColumnHelper,
   functionalUpdate,
+  rowPaginationFeature,
   rowSortingFeature,
   tableFeatures,
   useTable,
   type Column,
+  type PaginationState,
   type SortingState,
   type Updater,
 } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
+  PAGE_SIZES,
   TicketStatus,
   type ListTicketsQuery,
   type TicketSortColumn,
@@ -22,6 +25,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { LoadingStatus } from '@/components/PageSkeleton';
+import { TablePagination } from '@/components/TablePagination';
 import { TicketFilters } from '@/components/TicketFilters';
 import {
   Table,
@@ -54,7 +58,7 @@ const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
   timeStyle: 'short',
 });
 
-const features = tableFeatures({ rowSortingFeature });
+const features = tableFeatures({ rowSortingFeature, rowPaginationFeature });
 
 const columnHelper = createColumnHelper<typeof features, TicketSummary>();
 
@@ -169,26 +173,49 @@ export function TicketsPage() {
   const query = parseTicketsQuery(searchParams);
   const { data, isPending, isPlaceholderData, isError, error } = useTickets(query);
   const sorting = toSortingState(query);
+  const pagination: PaginationState = { pageIndex: query.page - 1, pageSize: query.pageSize };
   const filtered = hasActiveFilters(query);
 
   const setQuery = (next: ListTicketsQuery) =>
     setSearchParams((prev) => writeTicketsQuery(prev, next), { replace: true });
-  const updateQuery = (changes: Partial<ListTicketsQuery>) => setQuery({ ...query, ...changes });
+  // Any change other than moving between pages starts again at page 1.
+  const updateQuery = (changes: Partial<ListTicketsQuery>) =>
+    setQuery({ ...query, page: 1, ...changes });
   const resetFilters = () => setQuery(clearFilters(query));
+  const goToFirstPage = () => setQuery({ ...query, page: 1 });
 
   const onSortingChange = (updater: Updater<SortingState>) =>
     updateQuery(fromSortingState(functionalUpdate(updater, sorting)));
+
+  const onPaginationChange = (updater: Updater<PaginationState>) => {
+    const next = functionalUpdate(updater, pagination);
+    const pageSize = PAGE_SIZES.find((size) => size === next.pageSize) ?? query.pageSize;
+    // A new page size starts at page 1; otherwise keep the requested page.
+    setQuery({
+      ...query,
+      pageSize,
+      page: pageSize === query.pageSize ? next.pageIndex + 1 : 1,
+    });
+  };
 
   const table = useTable({
     features,
     columns,
     data: data?.tickets ?? EMPTY,
-    state: { sorting },
+    state: { sorting, pagination },
     onSortingChange,
     manualSorting: true,
     enableMultiSort: false,
     enableSortingRemoval: false,
+    onPaginationChange,
+    manualPagination: true,
+    // Unknown until the first response; the pager isn't shown before that.
+    rowCount: data?.total,
+    autoResetPageIndex: false,
   });
+
+  const rows = table.getRowModel().rows;
+  const total = data?.total ?? 0;
 
   const leafColumns = table.getAllLeafColumns();
 
@@ -245,10 +272,17 @@ export function TicketsPage() {
                   ))}
                 </TableRow>
               ))
-            ) : table.getRowModel().rows.length === 0 ? (
+            ) : rows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={leafColumns.length} className="text-muted-foreground">
-                  {filtered ? (
+                  {total > 0 ? (
+                    <div className="flex items-center gap-3">
+                      This page is empty.
+                      <Button variant="outline" size="sm" onClick={goToFirstPage}>
+                        Go to first page
+                      </Button>
+                    </div>
+                  ) : filtered ? (
                     <div className="flex items-center gap-3">
                       No tickets match your filters.
                       <Button variant="outline" size="sm" onClick={resetFilters}>
@@ -261,7 +295,7 @@ export function TicketsPage() {
                 </TableCell>
               </TableRow>
             ) : (
-              table.getRowModel().rows.map((row) => (
+              rows.map((row) => (
                 <TableRow key={row.id}>
                   {row.getAllCells().map((cell) => (
                     <TableCell key={cell.id} className={layoutOf(cell.column.id).cell}>
@@ -273,6 +307,27 @@ export function TicketsPage() {
             )}
           </TableBody>
         </Table>
+      )}
+
+      {data && !isError && (
+        <TablePagination
+          // From the response, so the range text matches the rows on screen while the next
+          // page loads (the buttons are disabled meanwhile).
+          page={data.page}
+          pageCount={table.getPageCount()}
+          pageSize={data.pageSize}
+          total={total}
+          rowsOnPage={rows.length}
+          itemLabel="tickets"
+          disabled={isPlaceholderData}
+          canPreviousPage={table.getCanPreviousPage()}
+          canNextPage={table.getCanNextPage()}
+          onFirstPage={() => table.firstPage()}
+          onPreviousPage={() => table.previousPage()}
+          onNextPage={() => table.nextPage()}
+          onLastPage={() => table.lastPage()}
+          onPageSizeChange={(pageSize) => table.setPageSize(pageSize)}
+        />
       )}
     </div>
   );

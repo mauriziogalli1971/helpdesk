@@ -9,7 +9,7 @@ import {
 } from '@ticket/shared';
 
 /** Every key of the tickets query, as used in both the page URL and the API request. */
-const QUERY_KEYS = ['sort', 'order', ...TICKET_FILTER_KEYS] as const;
+const QUERY_KEYS = ['sort', 'order', ...TICKET_FILTER_KEYS, 'page', 'pageSize'] as const;
 
 const isSortColumn = (value: string): value is TicketSortColumn =>
   (TICKET_SORT_COLUMNS as readonly string[]).includes(value);
@@ -17,7 +17,7 @@ const isSortColumn = (value: string): value is TicketSortColumn =>
 /**
  * URL search params → the tickets query, with the schema the API validates with.
  * Each field is parsed on its own, so one bad value (e.g. `status=bogus`) falls back to
- * its default (sort: latest activity first; filters: all) without discarding the rest.
+ * its default (sort: latest activity first; filters: all; page 1 of 25) without discarding the rest.
  */
 export function parseTicketsQuery(params: URLSearchParams): ListTicketsQuery {
   const query: Record<string, unknown> = {};
@@ -43,7 +43,7 @@ export function writeTicketsQuery(
     if (value === undefined || value === '' || value === DEFAULT_TICKETS_QUERY[key]) {
       next.delete(key);
     } else {
-      next.set(key, value);
+      next.set(key, String(value));
     }
   }
   // Sort and order travel together: a non-default order keeps the sort param too.
@@ -52,24 +52,26 @@ export function writeTicketsQuery(
   return next;
 }
 
-/** The API request's query string: every defined field (sort and order always). */
+/** The API request's query string: every defined field (sort, order and paging always). */
 export function toRequestParams(query: ListTicketsQuery): URLSearchParams {
   const params = new URLSearchParams();
   for (const key of QUERY_KEYS) {
     const value = query[key];
-    if (value !== undefined) params.set(key, value);
+    if (value !== undefined) params.set(key, String(value));
   }
   return params;
 }
 
-/** Whether any filter or search is applied (the sort doesn't count). */
+/** Whether any filter or search is applied (sort and paging don't count). */
 export const hasActiveFilters = (query: ListTicketsQuery) =>
   TICKET_FILTER_KEYS.some((key) => query[key] !== undefined);
 
-/** The query with every filter and the search removed; the sort is kept. */
-export const clearFilters = ({ sort, order }: ListTicketsQuery): ListTicketsQuery => ({
+/** The query with every filter and the search removed, back on page 1; sort and page size stay. */
+export const clearFilters = ({ sort, order, pageSize }: ListTicketsQuery): ListTicketsQuery => ({
   sort,
   order,
+  page: 1,
+  pageSize,
 });
 
 export const toSortingState = ({ sort, order }: ListTicketsQuery): SortingState => [
