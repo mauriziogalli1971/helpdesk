@@ -3,13 +3,16 @@ import {
   type Category,
   type ListTicketsQuery,
   type ListTicketsResponse,
+  type MessageDirection,
   type Priority,
   type SortOrder,
   type TicketSortColumn,
+  type TicketDetail,
   type TicketStatus,
   type TicketSummary,
 } from '@ticket/shared';
 import { prisma } from '../db/prisma.js';
+import { HttpError } from '../errors.js';
 import { Prisma } from '../generated/prisma/client.js';
 
 /**
@@ -97,6 +100,39 @@ export function ticketCountQuery(query: ListTicketsQuery, userId: string): Prism
   return Prisma.sql`SELECT count(*)::int AS "total" ${FROM_TICKETS} ${ticketWhereSql(query, userId)}`;
 }
 
+/** The ticket fields of a `TicketSummary` (explicit, so no internal column leaks). */
+const SUMMARY_SELECT = {
+  id: true,
+  subject: true,
+  status: true,
+  category: true,
+  priority: true,
+  studentName: true,
+  studentEmail: true,
+  createdAt: true,
+  lastMessageAt: true,
+  assignee: { select: { id: true, name: true } },
+  _count: { select: { messages: true } },
+} satisfies Prisma.TicketSelect;
+
+type SummaryRow = Prisma.TicketGetPayload<{ select: typeof SUMMARY_SELECT }>;
+
+function toTicketSummary(t: SummaryRow): TicketSummary {
+  return {
+    id: t.id,
+    subject: t.subject,
+    status: t.status as TicketStatus,
+    category: t.category as Category | null,
+    priority: t.priority as Priority | null,
+    studentName: t.studentName,
+    studentEmail: t.studentEmail,
+    assignee: t.assignee,
+    messageCount: t._count.messages,
+    createdAt: t.createdAt.toISOString(),
+    lastMessageAt: t.lastMessageAt.toISOString(),
+  };
+}
+
 /**
  * One page of tickets matching the query's filters, in the requested order, plus the total.
  * `userId` (the caller) resolves `assignee=me`. A page past the end has no tickets.
@@ -116,39 +152,53 @@ export async function listTickets(
 
   const tickets = await prisma.ticket.findMany({
     where: { id: { in: ids } },
-    select: {
-      id: true,
-      subject: true,
-      status: true,
-      category: true,
-      priority: true,
-      studentName: true,
-      studentEmail: true,
-      createdAt: true,
-      lastMessageAt: true,
-      assignee: { select: { id: true, name: true } },
-      _count: { select: { messages: true } },
-    },
+    select: SUMMARY_SELECT,
   });
 
   const byId = new Map(tickets.map((t) => [t.id, t]));
   // A ticket deleted between the two queries is simply skipped.
   const summaries = ids.flatMap((id) => {
     const t = byId.get(id);
-    if (!t) return [];
-    return {
-      id: t.id,
-      subject: t.subject,
-      status: t.status as TicketStatus,
-      category: t.category as Category | null,
-      priority: t.priority as Priority | null,
-      studentName: t.studentName,
-      studentEmail: t.studentEmail,
-      assignee: t.assignee,
-      messageCount: t._count.messages,
-      createdAt: t.createdAt.toISOString(),
-      lastMessageAt: t.lastMessageAt.toISOString(),
-    } satisfies TicketSummary;
+    return t ? toTicketSummary(t) : [];
   });
   return { tickets: summaries, ...page };
+}
+
+/** Shown on the detail page; raw bodies and provider/email ids stay internal. */
+const DETAIL_SELECT = {
+  ...SUMMARY_SELECT,
+  resolvedAt: true,
+  updatedAt: true,
+  messages: {
+    select: {
+      id: true,
+      direction: true,
+      fromName: true,
+      fromEmail: true,
+      body: true,
+      sentAt: true,
+    },
+    // Oldest first; `createdAt` breaks ties between messages sent in the same second.
+    orderBy: [{ sentAt: 'asc' }, { createdAt: 'asc' }],
+  },
+} satisfies Prisma.TicketSelect;
+
+/** One ticket with its thread (oldest message first). Unknown id → 404. */
+export async function getTicket(id: number): Promise<TicketDetail> {
+  const t = await prisma.ticket.findUnique({ where: { id }, select: DETAIL_SELECT });
+  if (!t) throw new HttpError(404, 'Ticket not found');
+
+  return {
+    ...toTicketSummary(t),
+    resolvedAt: t.resolvedAt?.toISOString() ?? null,
+    updatedAt: t.updatedAt.toISOString(),
+    messages: t.messages.map((m) => ({
+      id: m.id,
+      direction: m.direction as MessageDirection,
+      fromName: m.fromName,
+      fromEmail: m.fromEmail,
+      body: m.body,
+      sentAt: m.sentAt.toISOString(),
+    })),
+  };
 }

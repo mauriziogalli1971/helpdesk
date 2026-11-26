@@ -1,11 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
-import { listTicketsQuerySchema, TICKET_SORT_COLUMNS } from '@ticket/shared';
+import { listTicketsQuerySchema, ticketIdParamSchema, TICKET_SORT_COLUMNS } from '@ticket/shared';
+import { HttpError } from '../errors.js';
 
-// The service imports the Prisma client, which needs DATABASE_URL; these tests never query.
-vi.mock('../db/prisma.js', () => ({ prisma: {} }));
+// The service imports the Prisma client, which needs DATABASE_URL; only `getTicket` "queries",
+// through this stub.
+const findUnique = vi.hoisted(() => vi.fn());
+vi.mock('../db/prisma.js', () => ({ prisma: { ticket: { findUnique } } }));
 
-const { DIRECTION, ORDER_BY, escapeLike, ticketCountQuery, ticketIdsQuery, ticketWhereSql } =
-  await import('./tickets.js');
+const {
+  DIRECTION,
+  ORDER_BY,
+  escapeLike,
+  getTicket,
+  ticketCountQuery,
+  ticketIdsQuery,
+  ticketWhereSql,
+} = await import('./tickets.js');
 
 const USER_ID = 'user-1';
 /** Parses like the route does, so tests use real (defaulted) queries. */
@@ -221,5 +231,93 @@ describe('listTicketsQuerySchema', () => {
     { order: ['asc'] },
   ])('rejects %o', (query) => {
     expect(listTicketsQuerySchema.safeParse(query).success).toBe(false);
+  });
+});
+
+describe('getTicket', () => {
+  const row = {
+    id: 7,
+    subject: 'Cannot log in',
+    status: 'open',
+    category: null,
+    priority: 'high',
+    studentName: 'Stu Dent',
+    studentEmail: 'stu@example.com',
+    createdAt: new Date('2026-11-20T09:00:00Z'),
+    lastMessageAt: new Date('2026-11-21T10:30:00Z'),
+    resolvedAt: null,
+    updatedAt: new Date('2026-11-21T10:31:00Z'),
+    assignee: { id: 'u-1', name: 'Agent Smith' },
+    _count: { messages: 1 },
+    messages: [
+      {
+        id: 'm-1',
+        direction: 'inbound',
+        fromName: 'Stu Dent',
+        fromEmail: 'stu@example.com',
+        body: 'Help',
+        sentAt: new Date('2026-11-20T09:00:00Z'),
+      },
+    ],
+  };
+
+  it('returns the ticket with ISO dates and its thread', async () => {
+    findUnique.mockResolvedValueOnce(row);
+
+    await expect(getTicket(7)).resolves.toEqual({
+      id: 7,
+      subject: 'Cannot log in',
+      status: 'open',
+      category: null,
+      priority: 'high',
+      studentName: 'Stu Dent',
+      studentEmail: 'stu@example.com',
+      assignee: { id: 'u-1', name: 'Agent Smith' },
+      messageCount: 1,
+      createdAt: '2026-11-20T09:00:00.000Z',
+      lastMessageAt: '2026-11-21T10:30:00.000Z',
+      resolvedAt: null,
+      updatedAt: '2026-11-21T10:31:00.000Z',
+      messages: [
+        {
+          id: 'm-1',
+          direction: 'inbound',
+          fromName: 'Stu Dent',
+          fromEmail: 'stu@example.com',
+          body: 'Help',
+          sentAt: '2026-11-20T09:00:00.000Z',
+        },
+      ],
+    });
+  });
+
+  it('loads messages oldest first and never selects raw bodies or email ids', async () => {
+    findUnique.mockResolvedValueOnce(row);
+    await getTicket(7);
+
+    const args = findUnique.mock.lastCall?.[0];
+    expect(args.where).toEqual({ id: 7 });
+    expect(args.select.messages.orderBy).toEqual([{ sentAt: 'asc' }, { createdAt: 'asc' }]);
+    for (const key of ['textBody', 'providerMessageId', 'emailMessageId']) {
+      expect(args.select.messages.select).not.toHaveProperty(key);
+    }
+  });
+
+  it('throws a 404 for an unknown id', async () => {
+    findUnique.mockResolvedValueOnce(null);
+
+    const error = await getTicket(99).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(HttpError);
+    expect(error).toMatchObject({ status: 404, message: 'Ticket not found' });
+  });
+});
+
+describe('ticketIdParamSchema', () => {
+  it('coerces a numeric path segment', () => {
+    expect(ticketIdParamSchema.parse({ id: '42' })).toEqual({ id: 42 });
+  });
+
+  it.each(['abc', '0', '-1', '1.5', '', '2147483648'])('rejects %j', (id) => {
+    expect(ticketIdParamSchema.safeParse({ id }).success).toBe(false);
   });
 });

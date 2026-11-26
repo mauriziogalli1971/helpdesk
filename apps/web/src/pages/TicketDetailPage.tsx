@@ -1,3 +1,206 @@
+import type { ReactNode } from 'react';
+import { useLocation, useParams } from 'react-router';
+import { ArrowLeft } from 'lucide-react';
+import { TextLink } from '@/components/TextLink';
+import { MessageDirection, type TicketDetail, type TicketMessage } from '@ticket/shared';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
+import { LoadingStatus } from '@/components/PageSkeleton';
+import { useTicket } from '@/hooks/use-tickets';
+import { ApiError } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import {
+  categoryLabel,
+  formatDateTime,
+  priorityLabel,
+  statusLabel,
+  statusVariant,
+} from '@/lib/ticket-labels';
+
+/** Router state set by the tickets list, so "Back to tickets" restores its sort/filters/page. */
+export interface TicketListLocationState {
+  listSearch: string;
+}
+
+function backToListHref(state: unknown): string {
+  const search = (state as Partial<TicketListLocationState> | null)?.listSearch;
+  return typeof search === 'string' && search.startsWith('?') ? `/tickets${search}` : '/tickets';
+}
+
 export function TicketDetailPage() {
-  return <h1 className="text-2xl font-semibold">Ticket detail</h1>;
+  const { ticketId = '' } = useParams();
+  const location = useLocation();
+  const backHref = backToListHref(location.state);
+  const { data: ticket, isPending, isError, error } = useTicket(ticketId);
+
+  // 400 (not a number) and 404 (no such ticket) both mean the link points nowhere.
+  const notFound = error instanceof ApiError && (error.status === 404 || error.status === 400);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <TextLink
+        to={backHref}
+        className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeft aria-hidden="true" className="size-4" />
+        Back to tickets
+      </TextLink>
+
+      {isPending ? (
+        <TicketDetailSkeleton />
+      ) : notFound ? (
+        <div className="flex flex-col gap-2">
+          <h1 className="text-2xl font-semibold">Ticket not found</h1>
+          <p className="text-muted-foreground">
+            There is no ticket #{ticketId}. It may have been removed, or the link is wrong.
+          </p>
+        </div>
+      ) : isError ? (
+        <Alert variant="destructive">
+          <AlertDescription>Could not load the ticket: {error.message}</AlertDescription>
+        </Alert>
+      ) : (
+        <TicketView ticket={ticket} />
+      )}
+    </div>
+  );
+}
+
+function TicketView({ ticket }: { ticket: TicketDetail }) {
+  return (
+    <>
+      <header className="flex flex-col gap-2">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <span className="tabular-nums">#{ticket.id}</span>
+          <Badge variant={statusVariant[ticket.status]}>{statusLabel[ticket.status]}</Badge>
+        </div>
+        <h1 className="text-2xl font-semibold break-words">{ticket.subject}</h1>
+      </header>
+
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <section aria-labelledby="messages-heading" className="flex flex-col gap-4">
+          <h2 id="messages-heading" className="text-lg font-medium">
+            Messages
+          </h2>
+          {ticket.messages.length === 0 ? (
+            <p className="text-muted-foreground">No messages yet.</p>
+          ) : (
+            <ol className="flex flex-col gap-4">
+              {ticket.messages.map((message) => (
+                <li key={message.id}>
+                  <MessageCard message={message} />
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+
+        <aside aria-labelledby="details-heading">
+          <Card>
+            <CardHeader>
+              <h2 id="details-heading" className="font-medium">
+                Details
+              </h2>
+            </CardHeader>
+            <CardContent>
+              <dl className="grid gap-3 text-sm">
+                <Detail term="Status">{statusLabel[ticket.status]}</Detail>
+                <Detail term="Priority">
+                  {ticket.priority ? priorityLabel[ticket.priority] : <NotSet />}
+                </Detail>
+                <Detail term="Category">
+                  {ticket.category ? categoryLabel[ticket.category] : <NotSet />}
+                </Detail>
+                <Detail term="Assignee">
+                  {ticket.assignee?.name ?? (
+                    <span className="text-muted-foreground">Unassigned</span>
+                  )}
+                </Detail>
+                <Detail term="Student">
+                  <div>{ticket.studentName}</div>
+                  <div className="break-all text-muted-foreground">{ticket.studentEmail}</div>
+                </Detail>
+                <Detail term="Created">
+                  <DateTime iso={ticket.createdAt} />
+                </Detail>
+                <Detail term="Last activity">
+                  <DateTime iso={ticket.lastMessageAt} />
+                </Detail>
+                {ticket.resolvedAt && (
+                  <Detail term="Resolved">
+                    <DateTime iso={ticket.resolvedAt} />
+                  </Detail>
+                )}
+              </dl>
+            </CardContent>
+          </Card>
+        </aside>
+      </div>
+    </>
+  );
+}
+
+function MessageCard({ message }: { message: TicketMessage }) {
+  const fromAgent = message.direction === MessageDirection.Outbound;
+  return (
+    <Card className={cn(fromAgent && 'bg-muted')}>
+      <CardHeader className="flex flex-row flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span className="font-medium">{message.fromName || message.fromEmail}</span>
+          <span className="break-all text-sm text-muted-foreground">{message.fromEmail}</span>
+          <Badge variant="outline">{fromAgent ? 'Agent' : 'Student'}</Badge>
+        </div>
+        <DateTime iso={message.sentAt} className="text-sm text-muted-foreground" />
+      </CardHeader>
+      <CardContent>
+        <p className="text-sm break-words whitespace-pre-wrap">{message.body}</p>
+      </CardContent>
+    </Card>
+  );
+}
+
+function Detail({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-0.5">
+      <dt className="text-muted-foreground">{term}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+function DateTime({ iso, className }: { iso: string; className?: string }) {
+  return (
+    <time dateTime={iso} className={className}>
+      {formatDateTime(iso)}
+    </time>
+  );
+}
+
+function NotSet() {
+  return <span className="text-muted-foreground">Not set</span>;
+}
+
+/** Shaped like the loaded page: title, a couple of messages, the details card. */
+function TicketDetailSkeleton() {
+  return (
+    <div aria-busy="true">
+      <LoadingStatus label="Loading ticket…" />
+      <div aria-hidden="true" className="flex flex-col gap-6">
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-8 w-full max-w-md" />
+        </div>
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-6 w-28" />
+            <Skeleton className="h-32 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+          <Skeleton className="h-80 w-full" />
+        </div>
+      </div>
+    </div>
+  );
 }

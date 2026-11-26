@@ -1,4 +1,5 @@
-import { Link, useSearchParams } from 'react-router';
+import type { MouseEvent } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
   createColumnHelper,
   functionalUpdate,
@@ -15,7 +16,6 @@ import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   PAGE_SIZES,
-  TicketStatus,
   type ListTicketsQuery,
   type TicketSortColumn,
   type TicketSummary,
@@ -26,6 +26,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { LoadingStatus } from '@/components/PageSkeleton';
 import { TablePagination } from '@/components/TablePagination';
+import { TextLink } from '@/components/TextLink';
 import { TicketFilters } from '@/components/TicketFilters';
 import {
   Table,
@@ -37,7 +38,14 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useTickets } from '@/hooks/use-tickets';
-import { categoryLabel, priorityLabel, statusLabel } from '@/lib/ticket-labels';
+import {
+  categoryLabel,
+  formatDateTime,
+  priorityLabel,
+  statusLabel,
+  statusVariant,
+} from '@/lib/ticket-labels';
+import type { TicketListLocationState } from '@/pages/TicketDetailPage';
 import {
   clearFilters,
   fromSortingState,
@@ -47,16 +55,20 @@ import {
   writeTicketsQuery,
 } from '@/lib/tickets-query';
 
-const statusVariant = {
-  [TicketStatus.Open]: 'default',
-  [TicketStatus.Resolved]: 'secondary',
-  [TicketStatus.Closed]: 'outline',
-} as const satisfies Record<TicketStatus, string>;
+/** Clicks on these (or inside them) keep their own behaviour instead of opening the row. */
+const INTERACTIVE = 'a, button, input, select, textarea, [role="button"], [role="combobox"]';
 
-const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-});
+/**
+ * Whether a click on a row should open the ticket: a plain left click that isn't on a link or
+ * button (the subject link handles itself, incl. ctrl/cmd-click for a new tab) and isn't the
+ * end of a text selection.
+ */
+function isRowOpenClick(event: MouseEvent<HTMLTableRowElement>): boolean {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+    return false;
+  if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return false;
+  return !window.getSelection()?.toString();
+}
 
 const features = tableFeatures({ rowSortingFeature, rowPaginationFeature });
 
@@ -80,11 +92,7 @@ const columns = columnHelper.columns([
   columnHelper.accessor('subject', {
     header: 'Subject',
     sortDescFirst: false,
-    cell: ({ row }) => (
-      <Link to={`/tickets/${row.original.id}`} className="font-medium hover:underline">
-        {row.original.subject}
-      </Link>
-    ),
+    cell: ({ row }) => <SubjectLink ticket={row.original} />,
   }),
   columnHelper.accessor('studentName', {
     id: 'from',
@@ -134,9 +142,7 @@ const columns = columnHelper.columns([
   columnHelper.accessor('lastMessageAt', {
     header: 'Last activity',
     sortDescFirst: true,
-    cell: ({ getValue }) => (
-      <time dateTime={getValue()}>{dateTimeFormat.format(new Date(getValue()))}</time>
-    ),
+    cell: ({ getValue }) => <time dateTime={getValue()}>{formatDateTime(getValue())}</time>,
   }),
 ]);
 
@@ -166,8 +172,25 @@ function SortIcon({ column }: { column: Column<typeof features, TicketSummary> }
   return <ArrowUpDown aria-hidden="true" className="text-muted-foreground" />;
 }
 
+/** The list's query string, handed to the detail page so "Back to tickets" restores it. */
+function listState(search: string): TicketListLocationState {
+  return { listSearch: search };
+}
+
+/** The row's link: the keyboard / screen-reader path (and ctrl/cmd-click for a new tab). */
+function SubjectLink({ ticket }: { ticket: TicketSummary }) {
+  const { search } = useLocation();
+  return (
+    <TextLink to={`/tickets/${ticket.id}`} state={listState(search)} className="font-medium">
+      {ticket.subject}
+    </TextLink>
+  );
+}
+
 export function TicketsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { search } = useLocation();
   // The URL is the single source of truth for sort, filters and search, so reloads and
   // links keep them.
   const query = parseTicketsQuery(searchParams);
@@ -296,7 +319,15 @@ export function TicketsPage() {
               </TableRow>
             ) : (
               rows.map((row) => (
-                <TableRow key={row.id}>
+                <TableRow
+                  key={row.id}
+                  // Mouse convenience only: the subject link is the accessible way in.
+                  className="cursor-pointer"
+                  onClick={(event) => {
+                    if (isRowOpenClick(event))
+                      void navigate(`/tickets/${row.original.id}`, { state: listState(search) });
+                  }}
+                >
                   {row.getAllCells().map((cell) => (
                     <TableCell key={cell.id} className={layoutOf(cell.column.id).cell}>
                       <table.FlexRender cell={cell} />

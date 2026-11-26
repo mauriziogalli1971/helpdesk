@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { useLocation } from 'react-router';
+import { Route, Routes, useLocation } from 'react-router';
 import { Category, Priority, TicketStatus, type ListTicketsResponse } from '@ticket/shared';
 import { renderWithRouter } from '@/test/render';
 import { TicketsPage } from './TicketsPage';
@@ -233,6 +233,70 @@ describe('TicketsPage', () => {
       'Could not load tickets: Request failed (500)',
     );
     expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('TicketsPage row click', () => {
+  /** Stands in for the detail page: shows where the row click went and the router state. */
+  function DetailProbe() {
+    const { pathname, state } = useLocation();
+    return <div aria-label="Detail page">{`${pathname} ${JSON.stringify(state)}`}</div>;
+  }
+
+  async function renderWithDetailRoute(initialEntry = '/tickets') {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json(listResponse(tickets)),
+    );
+    renderWithRouter(
+      <Routes>
+        <Route path="/tickets" element={<TicketsPage />} />
+        <Route path="/tickets/:ticketId" element={<DetailProbe />} />
+      </Routes>,
+      { initialEntries: [initialEntry] },
+    );
+    await screen.findByText('Cannot log in');
+  }
+
+  const fromCell = (name: string) => screen.getByText(name).closest('td')!;
+
+  it('opens the ticket when any cell of its row is clicked, passing the list query', async () => {
+    await renderWithDetailRoute('/tickets?status=open&page=2');
+
+    fireEvent.click(fromCell('Bob Bee'));
+
+    expect(screen.getByLabelText('Detail page')).toHaveTextContent(
+      '/tickets/9 {"listSearch":"?status=open&page=2"}',
+    );
+  });
+
+  it('opens the ticket from the subject link too', async () => {
+    await renderWithDetailRoute();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Video stutters' }));
+
+    expect(screen.getByLabelText('Detail page')).toHaveTextContent('/tickets/9 {"listSearch":""}');
+  });
+
+  it('ignores modifier clicks and clicks that end a text selection', async () => {
+    await renderWithDetailRoute();
+
+    fireEvent.click(fromCell('Bob Bee'), { ctrlKey: true });
+    fireEvent.click(fromCell('Bob Bee'), { metaKey: true });
+    vi.spyOn(window, 'getSelection').mockReturnValue({
+      toString: () => 'Bob',
+    } as Selection);
+    fireEvent.click(fromCell('Bob Bee'));
+
+    expect(screen.queryByLabelText('Detail page')).not.toBeInTheDocument();
+    expect(getTable()).toBeInTheDocument();
+  });
+
+  it('does not open a ticket when a column header is clicked', async () => {
+    await renderWithDetailRoute();
+
+    fireEvent.click(sortButton('Subject'));
+
+    expect(screen.queryByLabelText('Detail page')).not.toBeInTheDocument();
   });
 });
 

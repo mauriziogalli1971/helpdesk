@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import type { ListTicketsQuery, ListTicketsResponse } from '@ticket/shared';
+import type { GetTicketResponse, ListTicketsQuery, ListTicketsResponse } from '@ticket/shared';
 import { apiFetch } from '@/lib/api';
 import { toRequestParams } from '@/lib/tickets-query';
 
@@ -14,5 +14,17 @@ export function useTickets(query: ListTicketsQuery) {
     queryKey: [...ticketsKey, query],
     queryFn: () => apiFetch<ListTicketsResponse>(`/tickets?${toRequestParams(query)}`),
     placeholderData: keepPreviousData,
+  });
+}
+
+/**
+ * One ticket with its message thread. Keyed under `tickets`, so invalidating the list also
+ * refreshes open detail pages.
+ */
+export function useTicket(id: string) {
+  return useQuery({
+    queryKey: [...ticketsKey, 'detail', id],
+    queryFn: () =>
+      apiFetch<GetTicketResponse>(`/tickets/${encodeURIComponent(id)}`).then((r) => r.ticket),
   });
 }

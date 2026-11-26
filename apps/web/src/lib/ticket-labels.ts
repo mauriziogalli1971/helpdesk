@@ -17,3 +17,20 @@ export const categoryLabel: Record<Category, string> = {
   [Category.TechnicalQuestion]: 'Technical question',
   [Category.RefundRequest]: 'Refund request',
 };
+
+/** Badge variant per status (open stands out, closed recedes). */
+export const statusVariant = {
+  [TicketStatus.Open]: 'default',
+  [TicketStatus.Resolved]: 'secondary',
+  [TicketStatus.Closed]: 'outline',
+} as const satisfies Record<TicketStatus, string>;
+
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+/** An ISO timestamp in the browser's locale and time zone (wrap it in `<time dateTime>`). */
+export function formatDateTime(iso: string): string {
+  return dateTimeFormat.format(new Date(iso));
+}

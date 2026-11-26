@@ -216,6 +216,45 @@ export type TicketFilterKey = (typeof TICKET_FILTER_KEYS)[number];
 
 export const DEFAULT_TICKETS_QUERY: ListTicketsQuery = listTicketsQuerySchema.parse({});
 
+/** Path params of `GET /api/tickets/:id` (Postgres `int`; anything else → 400). */
+export const ticketIdParamSchema = z.object({
+  id: z.coerce.number().int().min(1).max(2_147_483_647),
+});
+
+// Values must match the Prisma `MessageDirection` enum.
+export enum MessageDirection {
+  /** From the student (email intake). */
+  Inbound = 'inbound',
+  /** From an agent (reply). */
+  Outbound = 'outbound',
+}
+
+/** One message of a ticket's thread. */
+export interface TicketMessage {
+  id: string;
+  direction: MessageDirection;
+  fromName: string;
+  fromEmail: string;
+  /** Cleaned text (quoted reply text removed). */
+  body: string;
+  /** ISO 8601 timestamp. */
+  sentAt: string;
+}
+
+/** A ticket with its thread, as shown on the ticket detail page. */
+export interface TicketDetail extends TicketSummary {
+  /** ISO 8601 timestamp; null unless the ticket was resolved. */
+  resolvedAt: string | null;
+  /** ISO 8601 timestamp. */
+  updatedAt: string;
+  /** Oldest first. */
+  messages: TicketMessage[];
+}
+
+export interface GetTicketResponse {
+  ticket: TicketDetail;
+}
+
 /** Response of `POST /api/webhooks/postmark` (always 200, so Postmark doesn't retry). */
 export type InboundWebhookResponse =
   | { result: 'created' | 'appended'; ticketId: number }
