@@ -81,13 +81,13 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [ ] 5.1 Seed script: demo tickets with message threads
 - [x] 5.2 `GET /api/tickets` — filters (status, category, priority, assignee), search, sorting, pagination _(server-side raw SQL with bound params; offset pagination + total)_
 - [x] 5.3 `GET /api/tickets/:id` — ticket with messages and assignee
-- [ ] 5.4 `PATCH /api/tickets/:id` — status, priority, category, assignee (sets `resolvedAt` on Resolved)
+- [ ] 5.4 `PATCH /api/tickets/:id` — status, priority, category, assignee (sets `resolvedAt` on Resolved) _(assignee done — any active agent/admin or `null`, plus `GET /api/assignees`; status/priority/category pending)_
 - [ ] 5.5 Frontend: refine app shell (sidebar + sign-out exist; add header, user menu, switch to theme tokens)
 - [x] 5.6 Frontend: ticket list with TanStack Table _(v9, `manualSorting` — server sorts all columns)_
 - [x] 5.7 Frontend: filter bar + sorting synced to URL query params
 - [x] 5.8 Frontend: pagination and empty/loading states
 - [x] 5.9 Frontend: ticket detail — message thread _(row click or subject link opens `/tickets/:id`; back link restores the list query)_
-- [ ] 5.10 Frontend: ticket detail — metadata sidebar with editable status/priority/category/assignee _(read-only sidebar done; editing needs 5.4)_
+- [ ] 5.10 Frontend: ticket detail — metadata sidebar with editable status/priority/category/assignee _(assignee editable via `AssigneeSelect`; status/priority/category still read-only)_
 - [ ] 5.11 Tests for ticket endpoints (filters, permissions)
 
 **Checkpoint:** an agent browses, filters and opens seeded tickets and changes their status.
@@ -139,7 +139,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [ ] 9.3 Leave unassigned when no eligible agent exists
 - [ ] 9.4 Call assignment after classification in `ticket.process`
 - [ ] 9.5 Reassign open tickets when an agent is deactivated/deleted
-- [ ] 9.6 Frontend: "Unassigned" filter and "Assign to me" action
+- [x] 9.6 Frontend: "Unassigned" filter and "Assign to me" action _(filter in the list bar; "Assign to me" on the ticket detail page)_
 - [ ] 9.7 Tests: rotation order, skipping inactive agents, concurrency
 
 **Checkpoint:** tickets rotate evenly across agents of the matching category.

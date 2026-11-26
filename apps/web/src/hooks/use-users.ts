@@ -3,6 +3,7 @@ import type {
   CreateUserInput,
   CreateUserResponse,
   DeleteUserResponse,
+  ListAssigneesResponse,
   ListUsersResponse,
   UpdateUserInput,
   UpdateUserResponse,
@@ -51,5 +52,17 @@ export function useDeleteUser() {
     mutationFn: (id: string) =>
       apiFetch<DeleteUserResponse>(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: usersKey }),
+  });
+}
+
+/**
+ * Users a ticket can be assigned to (active agents and admins; any signed-in user may ask).
+ * Rarely changes, so it's cached for a few minutes.
+ */
+export function useAssignees() {
+  return useQuery({
+    queryKey: ['assignees'],
+    queryFn: () => apiFetch<ListAssigneesResponse>('/assignees').then((r) => r.assignees),
+    staleTime: 5 * 60_000,
   });
 }

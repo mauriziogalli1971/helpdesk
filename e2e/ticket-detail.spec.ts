@@ -1,14 +1,32 @@
-import type { GetTicketResponse, InboundWebhookResponse } from '@ticket/shared';
-import type { APIRequestContext, Locator, Page } from '@playwright/test';
-import { agent, expect, loginAs, test } from './fixtures.js';
+import type {
+  CreateUserResponse,
+  GetTicketResponse,
+  InboundWebhookResponse,
+  ListAssigneesResponse,
+  UpdateTicketResponse,
+} from '@ticket/shared';
+import type { APIRequestContext, Locator, Page, PlaywrightWorkerArgs } from '@playwright/test';
+import {
+  admin,
+  agent,
+  apiStorageState,
+  expect,
+  loginAs,
+  ORIGIN_HEADER,
+  test,
+  WEB_URL,
+} from './fixtures.js';
 import { POSTMARK_WEBHOOK_PASSWORD, POSTMARK_WEBHOOK_USER } from './webhook-credentials.js';
 
 // Ticket detail: `GET /api/tickets/:id` and the /tickets/:id page (opened from a list row or
-// the subject link, back link back to the filtered list, not-found states).
+// the subject link, back link back to the filtered list, not-found states), plus manual
+// assignment: `PATCH /api/tickets/:id`, `GET /api/assignees` and the "Assignee" select /
+// "Assign to me" on the page.
 // The DB is reset once per run and shared with other specs: every test creates its own ticket
 // through the Postmark webhook (unique sender, unique ids) and scopes list lookups with `?q=`.
-// Not covered yet: priority/category/assignee/resolved values and outbound ("Agent") messages —
-// nothing can set them yet (AI triage, assignment and replies come later).
+// Users created here are unique per test and are the only ones deleted (never the seeded ones).
+// Not covered yet: priority/category/resolved values and outbound ("Agent") messages —
+// nothing can set them yet (AI triage and replies come later).
 
 const WEBHOOK_PATH = '/api/webhooks/postmark';
 
@@ -154,6 +172,80 @@ function detail(page: Page, term: string): Locator {
 const messageItems = (page: Page) =>
   page.getByRole('region', { name: 'Messages' }).getByRole('listitem');
 
+/** The "Assignee" select in the Details panel (its text includes Base UI's hidden ▼). */
+const assigneeSelect = (page: Page) => page.getByRole('combobox', { name: 'Assignee' });
+
+const assignToMeButton = (page: Page) => page.getByRole('button', { name: 'Assign to me' });
+
+/** Opens the assignee select (once the assignees have loaded) and picks `option`. */
+async function chooseAssignee(page: Page, option: string | RegExp) {
+  const select = assigneeSelect(page);
+  await expect(select).not.toHaveAttribute('data-disabled');
+  await select.click();
+  await page.getByRole('option', { name: option, exact: true }).click();
+}
+
+/** The seeded users' names (apps/api/prisma/seed.ts); never rename or delete them. */
+const SEEDED_AGENT_NAME = 'Agent';
+const SEEDED_ADMIN_NAME = 'Admin';
+
+/** `GET /api/assignees`; expects 200. */
+async function fetchAssignees(request: APIRequestContext) {
+  const res = await request.get('/api/assignees');
+  expect(res.status(), 'GET /api/assignees').toBe(200);
+  return ((await res.json()) as ListAssigneesResponse).assignees;
+}
+
+/** The id of the seeded user with `email`, looked up through `GET /api/assignees`. */
+async function seededUserId(request: APIRequestContext, email: string) {
+  const user = (await fetchAssignees(request)).find((a) => a.email === email.toLowerCase());
+  expect(user, `assignee ${email}`).toBeDefined();
+  return user?.id ?? '';
+}
+
+/** `PATCH /api/tickets/:id` with `body`; returns the raw response. */
+const patchTicket = (request: APIRequestContext, id: number | string, body: unknown) =>
+  request.patch(`/api/tickets/${id}`, { data: body });
+
+/** Assigns (or unassigns with `null`) through the API; expects 200. */
+async function assign(request: APIRequestContext, id: number, assigneeId: string | null) {
+  const res = await patchTicket(request, id, { assigneeId });
+  expect(res.status(), `assign #${id}: ${await res.text()}`).toBe(200);
+  return ((await res.json()) as UpdateTicketResponse).ticket;
+}
+
+let userCounter = 0;
+
+/** Creates an agent through the API (as admin); unique name and email. */
+async function createUser(adminRequest: APIRequestContext, prefix: string) {
+  userCounter += 1;
+  const suffix = `${Date.now()}-${userCounter}`;
+  const input = {
+    name: `E2E ${prefix} ${suffix}`,
+    email: `detail-${prefix}-${suffix}@example.com`,
+    password: 'password123',
+  };
+  const res = await adminRequest.post('/api/users', { data: input });
+  expect(res.status(), `create ${input.email}`).toBe(201);
+  return ((await res.json()) as CreateUserResponse).user;
+}
+
+/** Soft-deletes a user this test created (as admin); expects 200. */
+async function deleteUser(adminRequest: APIRequestContext, id: string) {
+  const res = await adminRequest.delete(`/api/users/${id}`);
+  expect(res.status(), `delete ${id}`).toBe(200);
+}
+
+/** An API request context signed in as the seeded agent (dispose it after use). */
+async function newAgentRequest(playwright: PlaywrightWorkerArgs['playwright']) {
+  const request = await playwright.request.newContext({
+    baseURL: WEB_URL,
+    extraHTTPHeaders: ORIGIN_HEADER,
+  });
+  await apiStorageState(request, agent);
+  return request;
+}
+
 const backLink = (page: Page) => page.getByRole('link', { name: 'Back to tickets' });
 
 /** Checks the detail page shows the thread: header, both messages oldest first, details. */
@@ -178,7 +270,7 @@ async function expectThreadShown(page: Page, thread: Thread) {
   await expect(detail(page, 'Status')).toHaveText('Open');
   await expect(detail(page, 'Priority')).toHaveText('Not set');
   await expect(detail(page, 'Category')).toHaveText('Not set');
-  await expect(detail(page, 'Assignee')).toHaveText('Unassigned');
+  await expect(assigneeSelect(page)).toContainText('Unassigned');
   await expect(detail(page, 'Student')).toContainText(thread.sender.name);
   await expect(detail(page, 'Student')).toContainText(thread.sender.email);
   await expect(detail(page, 'Created').locator('time')).toHaveAttribute('datetime', ISO_DATE);
@@ -392,4 +484,287 @@ test.describe('Ticket detail page', () => {
       await expect(backLink(page)).toHaveAttribute('href', '/tickets');
     });
   }
+});
+
+test.describe('Ticket assignment API', () => {
+  test('GET /api/assignees and PATCH /api/tickets/:id require a session', async ({ request }) => {
+    expect((await request.get('/api/assignees')).status()).toBe(401);
+    const res = await request.patch('/api/tickets/1', {
+      data: { assigneeId: null },
+      headers: ORIGIN_HEADER,
+    });
+    expect(res.status()).toBe(401);
+  });
+
+  test('GET /api/assignees lists active users by name with only public fields', async ({
+    adminRequest,
+  }) => {
+    const active = await createUser(adminRequest, 'assignee-active');
+    const deleted = await createUser(adminRequest, 'assignee-deleted');
+    await deleteUser(adminRequest, deleted.id);
+
+    const assignees = await fetchAssignees(adminRequest);
+
+    for (const assignee of assignees) {
+      expect(Object.keys(assignee).sort()).toEqual(['email', 'id', 'name', 'role']);
+    }
+    const names = assignees.map((a) => a.name);
+    expect(names).toEqual(
+      [...names].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })),
+    );
+    expect(assignees).toContainEqual({
+      id: expect.any(String),
+      name: SEEDED_ADMIN_NAME,
+      email: admin.email.toLowerCase(),
+      role: 'admin',
+    });
+    expect(assignees).toContainEqual({
+      id: expect.any(String),
+      name: SEEDED_AGENT_NAME,
+      email: agent.email.toLowerCase(),
+      role: 'agent',
+    });
+    expect(assignees).toContainEqual({
+      id: active.id,
+      name: active.name,
+      email: active.email,
+      role: 'agent',
+    });
+    expect(assignees.map((a) => a.id)).not.toContain(deleted.id);
+  });
+
+  test('agents can list assignees too', async ({ playwright }) => {
+    const agentRequest = await newAgentRequest(playwright);
+    try {
+      const assignees = await fetchAssignees(agentRequest);
+      expect(assignees.map((a) => a.email)).toContain(agent.email.toLowerCase());
+    } finally {
+      await agentRequest.dispose();
+    }
+  });
+
+  test('PATCH assigns a user and null unassigns, returning the ticket like GET', async ({
+    request,
+    adminRequest,
+  }) => {
+    const thread = await createThread(request, 'patch');
+    const agentId = await seededUserId(adminRequest, agent.email);
+    const before = await fetchTicket(adminRequest, thread.ticketId);
+
+    const assigned = await assign(adminRequest, thread.ticketId, agentId);
+    expect(assigned).toEqual({
+      ...before,
+      assignee: { id: agentId, name: SEEDED_AGENT_NAME },
+      updatedAt: expect.stringMatching(ISO_DATE),
+    });
+    // Assignment isn't message activity.
+    expect(assigned.lastMessageAt).toBe(before.lastMessageAt);
+    expect(await fetchTicket(adminRequest, thread.ticketId)).toEqual(assigned);
+
+    const unassigned = await assign(adminRequest, thread.ticketId, null);
+    expect(unassigned.assignee).toBeNull();
+    expect((await fetchTicket(adminRequest, thread.ticketId)).assignee).toBeNull();
+  });
+
+  test('admins can be assignees', async ({ request, adminRequest }) => {
+    const thread = await createThread(request, 'patch-admin');
+    const adminId = await seededUserId(adminRequest, admin.email);
+
+    const ticket = await assign(adminRequest, thread.ticketId, adminId);
+
+    expect(ticket.assignee).toEqual({ id: adminId, name: SEEDED_ADMIN_NAME });
+  });
+
+  test('agents can assign tickets', async ({ request, playwright }) => {
+    const thread = await createThread(request, 'patch-agent');
+    const agentRequest = await newAgentRequest(playwright);
+    try {
+      const agentId = await seededUserId(agentRequest, agent.email);
+
+      const ticket = await assign(agentRequest, thread.ticketId, agentId);
+
+      expect(ticket).toMatchObject({
+        id: thread.ticketId,
+        assignee: { id: agentId, name: SEEDED_AGENT_NAME },
+      });
+    } finally {
+      await agentRequest.dispose();
+    }
+  });
+
+  test('rejects an invalid body with 400 and leaves the ticket unchanged', async ({
+    request,
+    adminRequest,
+  }) => {
+    const thread = await createThread(request, 'patch-invalid');
+    const agentId = await seededUserId(adminRequest, agent.email);
+
+    for (const body of [
+      {},
+      { assigneeId: '' },
+      { assigneeId: '   ' },
+      { assigneeId: 5 },
+      { assigneeId: agentId, status: 'closed' },
+    ]) {
+      const res = await patchTicket(adminRequest, thread.ticketId, body);
+      expect(res.status(), `PATCH ${JSON.stringify(body)}`).toBe(400);
+    }
+    expect((await fetchTicket(adminRequest, thread.ticketId)).assignee).toBeNull();
+  });
+
+  test('rejects an id that is not a positive 32-bit integer with 400', async ({ adminRequest }) => {
+    for (const id of ['abc', '0', '-1', '1.5', '2147483648']) {
+      const res = await patchTicket(adminRequest, id, { assigneeId: null });
+      expect(res.status(), `PATCH /api/tickets/${id}`).toBe(400);
+    }
+  });
+
+  test('returns 404 for an unknown ticket', async ({ adminRequest }) => {
+    const res = await patchTicket(adminRequest, 2147483647, { assigneeId: null });
+
+    expect(res.status()).toBe(404);
+    expect(await res.json()).toEqual({ error: 'Ticket not found' });
+  });
+
+  test('rejects an unknown user with 400', async ({ request, adminRequest }) => {
+    const thread = await createThread(request, 'patch-unknown-user');
+
+    const res = await patchTicket(adminRequest, thread.ticketId, {
+      assigneeId: `does-not-exist-${Date.now()}`,
+    });
+
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Assignee not found' });
+    expect((await fetchTicket(adminRequest, thread.ticketId)).assignee).toBeNull();
+  });
+
+  test('rejects a deleted user with 400', async ({ request, adminRequest }) => {
+    const thread = await createThread(request, 'patch-deleted-user');
+    const user = await createUser(adminRequest, 'assignee-gone');
+    await deleteUser(adminRequest, user.id);
+
+    const res = await patchTicket(adminRequest, thread.ticketId, { assigneeId: user.id });
+
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Assignee not found' });
+    expect((await fetchTicket(adminRequest, thread.ticketId)).assignee).toBeNull();
+  });
+});
+
+test.describe('Ticket assignment on the detail page', () => {
+  test('agent assigns a ticket to themselves; "Assignee: Me" lists it', async ({
+    request,
+    page,
+  }) => {
+    const thread = await createThread(request, 'assign-me');
+
+    await loginAs(page, agent);
+    await page.goto(`/tickets/${thread.ticketId}`);
+    await expect(assigneeSelect(page)).toContainText('Unassigned');
+    await assignToMeButton(page).click();
+
+    await expect(assigneeSelect(page)).toContainText(SEEDED_AGENT_NAME);
+    await expect(assigneeSelect(page)).not.toContainText('Unassigned');
+    await expect(assignToMeButton(page)).toHaveCount(0);
+
+    await page.reload();
+    await expect(assigneeSelect(page)).toContainText(SEEDED_AGENT_NAME);
+    await expect(assignToMeButton(page)).toHaveCount(0);
+
+    await page.goto(`/tickets${qs({ assignee: 'me', q: thread.sender.email })}`);
+    const row = ticketRow(page, thread);
+    await expect(row).toHaveCount(1);
+    await expect(row.getByRole('cell').nth(6)).toHaveText(SEEDED_AGENT_NAME);
+
+    await page.goto(`/tickets${qs({ assignee: 'unassigned', q: thread.sender.email })}`);
+    await expect(page.getByText('No tickets match your filters.')).toBeVisible();
+    await expect(ticketRow(page, thread)).toHaveCount(0);
+  });
+
+  test('admin assigns the seeded agent, then unassigns; the list follows', async ({
+    request,
+    adminPage: page,
+  }) => {
+    const thread = await createThread(request, 'assign-pick');
+    const row = ticketRow(page, thread);
+
+    await page.goto(`/tickets/${thread.ticketId}`);
+    await chooseAssignee(page, SEEDED_AGENT_NAME);
+    await expect(assigneeSelect(page)).toContainText(SEEDED_AGENT_NAME);
+
+    await page.goto(`/tickets${qs({ q: thread.sender.email })}`);
+    await expect(row.getByRole('cell').nth(6)).toHaveText(SEEDED_AGENT_NAME);
+
+    await page.goto(`/tickets/${thread.ticketId}`);
+    await expect(assigneeSelect(page)).toContainText(SEEDED_AGENT_NAME);
+    await chooseAssignee(page, 'Unassigned');
+    await expect(assigneeSelect(page)).toContainText('Unassigned');
+
+    await page.goto(`/tickets${qs({ q: thread.sender.email })}`);
+    await expect(row.getByRole('cell').nth(6)).toHaveText('Unassigned');
+  });
+
+  test('admins are listed with an "Admin" hint', async ({ request, adminPage: page }) => {
+    const thread = await createThread(request, 'assign-admin-hint');
+
+    await page.goto(`/tickets/${thread.ticketId}`);
+    // Accessible name e.g. "Admin· Admin" (name + hint span).
+    await chooseAssignee(page, new RegExp(`^${SEEDED_ADMIN_NAME}\\s*· Admin$`));
+
+    await expect(assigneeSelect(page)).toContainText(SEEDED_ADMIN_NAME);
+    // Assigned to the signed-in admin now.
+    await expect(assignToMeButton(page)).toHaveCount(0);
+  });
+
+  test('announces saving while the assignment is in flight', async ({
+    request,
+    adminPage: page,
+  }) => {
+    const thread = await createThread(request, 'assign-saving');
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    await page.route(`**/api/tickets/${thread.ticketId}`, async (route) => {
+      if (route.request().method() === 'PATCH') await released;
+      await route.continue();
+    });
+
+    await page.goto(`/tickets/${thread.ticketId}`);
+    await assignToMeButton(page).click();
+
+    const saving = page.getByRole('status').filter({ hasText: 'Saving assignee…' });
+    await expect(saving).toBeAttached();
+    await expect(assignToMeButton(page)).toBeDisabled();
+
+    release();
+    await expect(assigneeSelect(page)).toContainText(SEEDED_ADMIN_NAME);
+    await expect(saving).toHaveCount(0);
+  });
+
+  test('a deleted assignee is shown as "(deleted)" and cannot be picked again', async ({
+    request,
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const thread = await createThread(request, 'assign-deleted');
+    const user = await createUser(adminRequest, 'assignee-later-deleted');
+    await assign(adminRequest, thread.ticketId, user.id);
+    await deleteUser(adminRequest, user.id);
+
+    // The ticket keeps its assignee.
+    expect((await fetchTicket(adminRequest, thread.ticketId)).assignee).toEqual({
+      id: user.id,
+      name: user.name,
+    });
+
+    await page.goto(`/tickets/${thread.ticketId}`);
+    const select = assigneeSelect(page);
+    await expect(select).toContainText(`${user.name} (deleted)`);
+
+    await expect(select).not.toHaveAttribute('data-disabled');
+    await select.click();
+    await expect(page.getByRole('option', { name: `${user.name} (deleted)` })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  });
 });

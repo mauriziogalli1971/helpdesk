@@ -10,6 +10,7 @@ import {
   type TicketDetail,
   type TicketStatus,
   type TicketSummary,
+  type UpdateTicketInput,
 } from '@ticket/shared';
 import { prisma } from '../db/prisma.js';
 import { HttpError } from '../errors.js';
@@ -201,4 +202,32 @@ export async function getTicket(id: number): Promise<TicketDetail> {
       sentAt: m.sentAt.toISOString(),
     })),
   };
+}
+
+/** Prisma's "record to update not found". */
+const isRecordNotFound = (err: unknown) =>
+  typeof err === 'object' && err !== null && 'code' in err && err.code === 'P2025';
+
+/**
+ * Changes a ticket (for now: its assignee; `null` unassigns) and returns it like `getTicket`.
+ * The assignee must be an active user (agent or admin) → else 400. Unknown ticket → 404.
+ * Assignment isn't message activity, so `lastMessageAt` stays.
+ */
+export async function updateTicket(id: number, input: UpdateTicketInput): Promise<TicketDetail> {
+  const { assigneeId } = input;
+  if (assigneeId !== null) {
+    const assignee = await prisma.user.findUnique({
+      where: { id: assigneeId },
+      select: { deletedAt: true },
+    });
+    if (!assignee || assignee.deletedAt) throw new HttpError(400, 'Assignee not found');
+  }
+
+  try {
+    await prisma.ticket.update({ where: { id }, data: { assigneeId }, select: { id: true } });
+  } catch (err) {
+    if (isRecordNotFound(err)) throw new HttpError(404, 'Ticket not found');
+    throw err;
+  }
+  return getTicket(id);
 }

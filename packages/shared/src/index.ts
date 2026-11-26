@@ -255,6 +255,35 @@ export interface GetTicketResponse {
   ticket: TicketDetail;
 }
 
+/**
+ * Body of `PATCH /api/tickets/:id`. `assigneeId: null` unassigns; the assignee must be an
+ * active (not deleted) user — agent or admin. Unknown keys → 400.
+ */
+export const updateTicketSchema = z
+  .object({
+    assigneeId: z.string().trim().min(1).max(255).nullable(),
+  })
+  .strict();
+
+export type UpdateTicketInput = z.infer<typeof updateTicketSchema>;
+
+export interface UpdateTicketResponse {
+  ticket: TicketDetail;
+}
+
+/** A user a ticket can be assigned to (`GET /api/assignees`: active agents and admins). */
+export interface Assignee {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+}
+
+export interface ListAssigneesResponse {
+  /** Sorted by name, case-insensitively. */
+  assignees: Assignee[];
+}
+
 /** Response of `POST /api/webhooks/postmark` (always 200, so Postmark doesn't retry). */
 export type InboundWebhookResponse =
   | { result: 'created' | 'appended'; ticketId: number }

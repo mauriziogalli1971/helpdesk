@@ -7,6 +7,7 @@ import { auth } from './auth.js';
 import { healthRouter } from './routes/health.js';
 import { usersRouter } from './routes/users.js';
 import { ticketsRouter } from './routes/tickets.js';
+import { assigneesRouter } from './routes/assignees.js';
 import { webhooksRouter } from './routes/webhooks.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 
@@ -24,6 +25,7 @@ export function createApp() {
   app.use(`${API_PREFIX}/health`, healthRouter);
   app.use(`${API_PREFIX}/users`, usersRouter);
   app.use(`${API_PREFIX}/tickets`, ticketsRouter);
+  app.use(`${API_PREFIX}/assignees`, assigneesRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

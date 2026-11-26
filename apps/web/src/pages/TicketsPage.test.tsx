@@ -518,13 +518,22 @@ describe('TicketsPage filters', () => {
     );
     expect(searchBox()).toHaveValue('');
     expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('All statuses');
-    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeDisabled();
   });
 
-  it('shows no Clear filters button without filters', async () => {
+  it('shows Clear filters disabled without filters', async () => {
     await renderLoaded(['/tickets?sort=subject&order=asc']);
 
-    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeDisabled();
+  });
+
+  it('enables Clear filters once a filter is set', async () => {
+    await renderLoaded(['/tickets']);
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeDisabled();
+
+    await chooseFilter('Status', 'Open');
+
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeEnabled();
   });
 
   it('shows a "no match" empty state with its own Clear filters button', async () => {

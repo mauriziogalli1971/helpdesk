@@ -2,11 +2,13 @@ import { Router } from 'express';
 import {
   listTicketsQuerySchema,
   ticketIdParamSchema,
+  updateTicketSchema,
   type GetTicketResponse,
   type ListTicketsResponse,
+  type UpdateTicketResponse,
 } from '@ticket/shared';
 import { requireAuth } from '../middleware/require-auth.js';
-import { getTicket, listTickets } from '../services/tickets.js';
+import { getTicket, listTickets, updateTicket } from '../services/tickets.js';
 
 export const ticketsRouter = Router();
 
@@ -24,5 +26,13 @@ ticketsRouter.get('/', async (req, res) => {
 ticketsRouter.get('/:id', async (req, res) => {
   const { id } = ticketIdParamSchema.parse(req.params);
   const body: GetTicketResponse = { ticket: await getTicket(id) };
+  res.json(body);
+});
+
+/** Assigns / unassigns (see `updateTicketSchema`); admins and agents alike. */
+ticketsRouter.patch('/:id', async (req, res) => {
+  const { id } = ticketIdParamSchema.parse(req.params);
+  const input = updateTicketSchema.parse(req.body);
+  const body: UpdateTicketResponse = { ticket: await updateTicket(id, input) };
   res.json(body);
 });

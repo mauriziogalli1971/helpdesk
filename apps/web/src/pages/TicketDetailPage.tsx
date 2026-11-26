@@ -1,7 +1,10 @@
 import type { ReactNode } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { ArrowLeft } from 'lucide-react';
+import { AssigneeSelect } from '@/components/AssigneeSelect';
 import { TextLink } from '@/components/TextLink';
+import { Label } from '@/components/ui/label';
+import { useSession } from '@/lib/auth-client';
 import { MessageDirection, type TicketDetail, type TicketMessage } from '@ticket/shared';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -68,7 +71,10 @@ export function TicketDetailPage() {
   );
 }
 
+const ASSIGNEE_SELECT_ID = 'ticket-assignee';
+
 function TicketView({ ticket }: { ticket: TicketDetail }) {
+  const { data: session } = useSession();
   return (
     <>
       <header className="flex flex-col gap-2">
@@ -113,10 +119,12 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
                 <Detail term="Category">
                   {ticket.category ? categoryLabel[ticket.category] : <NotSet />}
                 </Detail>
-                <Detail term="Assignee">
-                  {ticket.assignee?.name ?? (
-                    <span className="text-muted-foreground">Unassigned</span>
-                  )}
+                <Detail term="Assignee" labelFor={ASSIGNEE_SELECT_ID}>
+                  <AssigneeSelect
+                    id={ASSIGNEE_SELECT_ID}
+                    ticket={ticket}
+                    currentUserId={session?.user.id}
+                  />
                 </Detail>
                 <Detail term="Student">
                   <div>{ticket.studentName}</div>
@@ -161,10 +169,27 @@ function MessageCard({ message }: { message: TicketMessage }) {
   );
 }
 
-function Detail({ term, children }: { term: string; children: ReactNode }) {
+/** One term + value of the Details list; `labelFor` makes the term the label of a control. */
+function Detail({
+  term,
+  labelFor,
+  children,
+}: {
+  term: string;
+  labelFor?: string;
+  children: ReactNode;
+}) {
   return (
     <div className="grid gap-0.5">
-      <dt className="text-muted-foreground">{term}</dt>
+      <dt className="text-muted-foreground">
+        {labelFor ? (
+          <Label htmlFor={labelFor} className="font-normal text-muted-foreground">
+            {term}
+          </Label>
+        ) : (
+          term
+        )}
+      </dt>
       <dd>{children}</dd>
     </div>
   );

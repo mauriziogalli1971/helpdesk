@@ -1,15 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes, useLocation, type InitialEntry } from 'react-router';
 import {
   MessageDirection,
   Priority,
+  Role,
   TicketStatus,
+  type Assignee,
   type GetTicketResponse,
+  type ListAssigneesResponse,
   type TicketDetail,
 } from '@ticket/shared';
 import { renderWithRouter } from '@/test/render';
 import { TicketDetailPage } from './TicketDetailPage';
+
+// The signed-in user. Better Auth's session store isn't plain `fetch`, so the session hook is
+// stubbed; everything else goes through the mocked network.
+const ME = { id: 'u-me', name: 'Me Myself' };
+vi.mock('@/lib/auth-client', () => ({
+  useSession: () => ({ data: { user: { ...ME, role: 'agent' } }, isPending: false }),
+}));
 
 const ticket: TicketDetail = {
   id: 7,
@@ -66,6 +76,57 @@ function renderPage(entry: InitialEntry = '/tickets/7') {
 const detailValue = (term: string) =>
   screen.getByText(term, { selector: 'dt' }).nextElementSibling as HTMLElement;
 
+const assignees: Assignee[] = [
+  { id: 'u-admin', name: 'Ada Admin', email: 'ada@example.com', role: Role.Admin },
+  { id: 'u-agent', name: 'Agent Smith', email: 'smith@example.com', role: Role.Agent },
+  { id: ME.id, name: ME.name, email: 'me@example.com', role: Role.Agent },
+];
+
+type Handler = (init: RequestInit | undefined) => Response | Promise<Response>;
+
+/** Answers fetch by `METHOD path`; unknown routes → 404. Returns the mock to inspect calls. */
+function serve(routes: Record<string, Handler>) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    const handler = routes[`${init?.method ?? 'GET'} ${String(url)}`];
+    return handler ? handler(init) : Response.json({ error: 'Not found' }, { status: 404 });
+  });
+}
+
+/** The ticket + assignee routes; PATCH answers with the ticket carrying the sent assignee. */
+function serveTicket(
+  start: TicketDetail = ticket,
+  patch: Handler = (init) => {
+    const { assigneeId } = JSON.parse(String(init?.body)) as { assigneeId: string | null };
+    const assignee = assignees.find((a) => a.id === assigneeId);
+    return Response.json({
+      ticket: { ...start, assignee: assignee ? { id: assignee.id, name: assignee.name } : null },
+    });
+  },
+) {
+  return serve({
+    'GET /api/tickets/7': () => Response.json({ ticket: start } satisfies GetTicketResponse),
+    'GET /api/assignees': () => Response.json({ assignees } satisfies ListAssigneesResponse),
+    'PATCH /api/tickets/7': patch,
+  });
+}
+
+/** PATCH bodies sent so far. */
+const patchBodies = (fetchMock: ReturnType<typeof serve>) =>
+  fetchMock.mock.calls
+    .filter(([, init]) => init?.method === 'PATCH')
+    .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+
+const assigneeSelect = () => screen.getByRole('combobox', { name: 'Assignee' });
+
+/** Opens the assignee select and picks an option (Base UI needs focus + Enter in jsdom). */
+async function chooseAssignee(option: string) {
+  await waitFor(() => expect(assigneeSelect()).not.toHaveAttribute('data-disabled'));
+  fireEvent.click(assigneeSelect());
+  const item = await screen.findByRole('option', { name: option });
+  item.focus();
+  fireEvent.keyDown(item, { key: 'Enter' });
+}
+
 describe('TicketDetailPage', () => {
   it('shows a skeleton and announces loading while the request is pending', () => {
     mockFetch(() => new Promise<Response>(() => {}));
@@ -89,7 +150,7 @@ describe('TicketDetailPage', () => {
     expect(detailValue('Status')).toHaveTextContent('Resolved');
     expect(detailValue('Priority')).toHaveTextContent('High');
     expect(detailValue('Category')).toHaveTextContent('Not set');
-    expect(detailValue('Assignee')).toHaveTextContent('Agent Smith');
+    expect(screen.getByRole('combobox', { name: 'Assignee' })).toHaveTextContent('Agent Smith');
     expect(detailValue('Student')).toHaveTextContent('Stu Dentstu@example.com');
     expect(within(detailValue('Created')).getByText(/./, { selector: 'time' })).toHaveAttribute(
       'datetime',
@@ -182,5 +243,100 @@ describe('TicketDetailPage', () => {
       'href',
       '/tickets',
     );
+  });
+});
+
+describe('TicketDetailPage assignee', () => {
+  it('lists every active user, admins marked, plus "Unassigned"', async () => {
+    serveTicket();
+    renderPage();
+
+    await screen.findByRole('heading', { level: 1, name: 'Cannot log in' });
+    await waitFor(() => expect(assigneeSelect()).not.toHaveAttribute('data-disabled'));
+    fireEvent.click(assigneeSelect());
+
+    const options = await screen.findAllByRole('option');
+    expect(options.map((o) => o.textContent)).toEqual([
+      'Unassigned',
+      'Ada Admin· Admin',
+      'Agent Smith',
+      'Me Myself',
+    ]);
+  });
+
+  it('assigns the chosen user and shows them', async () => {
+    const fetchMock = serveTicket();
+    renderPage();
+    await screen.findByRole('heading', { level: 1, name: 'Cannot log in' });
+
+    await chooseAssignee('Ada Admin· Admin');
+
+    await waitFor(() => expect(assigneeSelect()).toHaveTextContent('Ada Admin'));
+    expect(patchBodies(fetchMock)).toEqual([{ assigneeId: 'u-admin' }]);
+  });
+
+  it('unassigns with "Unassigned"', async () => {
+    const fetchMock = serveTicket();
+    renderPage();
+    await screen.findByRole('heading', { level: 1, name: 'Cannot log in' });
+
+    await chooseAssignee('Unassigned');
+
+    await waitFor(() => expect(assigneeSelect()).toHaveTextContent('Unassigned'));
+    expect(patchBodies(fetchMock)).toEqual([{ assigneeId: null }]);
+  });
+
+  it('"Assign to me" assigns the signed-in user, then goes away', async () => {
+    const fetchMock = serveTicket();
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Assign to me' }));
+
+    await waitFor(() => expect(assigneeSelect()).toHaveTextContent('Me Myself'));
+    expect(patchBodies(fetchMock)).toEqual([{ assigneeId: ME.id }]);
+    expect(screen.queryByRole('button', { name: 'Assign to me' })).not.toBeInTheDocument();
+  });
+
+  it('hides "Assign to me" when the ticket is already mine', async () => {
+    serveTicket({ ...ticket, assignee: ME });
+    renderPage();
+
+    await screen.findByRole('heading', { level: 1, name: 'Cannot log in' });
+    expect(screen.queryByRole('button', { name: 'Assign to me' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the old assignee and shows the error when saving fails', async () => {
+    serveTicket(ticket, () => Response.json({ error: 'Assignee not found' }, { status: 400 }));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Assign to me' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not change the assignee: Assignee not found',
+    );
+    expect(assigneeSelect()).toHaveTextContent('Agent Smith');
+  });
+
+  it('marks a since-deleted assignee and keeps them as the value', async () => {
+    serveTicket({ ...ticket, assignee: { id: 'u-gone', name: 'Old Agent' } });
+    renderPage();
+
+    await waitFor(() => expect(assigneeSelect()).toHaveTextContent('Old Agent (deleted)'));
+    fireEvent.click(assigneeSelect());
+    expect(await screen.findByRole('option', { name: 'Old Agent (deleted)' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  });
+
+  it('disables the select while saving and announces it', async () => {
+    serveTicket(ticket, () => new Promise<Response>(() => {}));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Assign to me' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Saving assignee…');
+    expect(assigneeSelect()).toHaveAttribute('data-disabled');
+    expect(screen.getByRole('button', { name: 'Assign to me' })).toBeDisabled();
   });
 });

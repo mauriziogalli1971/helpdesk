@@ -1,11 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
-import { listTicketsQuerySchema, ticketIdParamSchema, TICKET_SORT_COLUMNS } from '@ticket/shared';
+import {
+  listTicketsQuerySchema,
+  ticketIdParamSchema,
+  TICKET_SORT_COLUMNS,
+  updateTicketSchema,
+} from '@ticket/shared';
 import { HttpError } from '../errors.js';
 
-// The service imports the Prisma client, which needs DATABASE_URL; only `getTicket` "queries",
-// through this stub.
-const findUnique = vi.hoisted(() => vi.fn());
-vi.mock('../db/prisma.js', () => ({ prisma: { ticket: { findUnique } } }));
+// The service imports the Prisma client, which needs DATABASE_URL; `getTicket` and
+// `updateTicket` "query" through these stubs.
+const { findUnique, ticketUpdate, userFindUnique } = vi.hoisted(() => ({
+  findUnique: vi.fn(),
+  ticketUpdate: vi.fn(),
+  userFindUnique: vi.fn(),
+}));
+vi.mock('../db/prisma.js', () => ({
+  prisma: {
+    ticket: { findUnique, update: ticketUpdate },
+    user: { findUnique: userFindUnique },
+  },
+}));
 
 const {
   DIRECTION,
@@ -15,6 +29,7 @@ const {
   ticketCountQuery,
   ticketIdsQuery,
   ticketWhereSql,
+  updateTicket,
 } = await import('./tickets.js');
 
 const USER_ID = 'user-1';
@@ -319,5 +334,96 @@ describe('ticketIdParamSchema', () => {
 
   it.each(['abc', '0', '-1', '1.5', '', '2147483648'])('rejects %j', (id) => {
     expect(ticketIdParamSchema.safeParse({ id }).success).toBe(false);
+  });
+});
+
+describe('updateTicket', () => {
+  /** Enough of a ticket row for `getTicket`'s mapping. */
+  const row = (assignee: { id: string; name: string } | null) => ({
+    id: 7,
+    subject: 'Cannot log in',
+    status: 'open',
+    category: null,
+    priority: null,
+    studentName: 'Stu Dent',
+    studentEmail: 'stu@example.com',
+    createdAt: new Date('2026-11-20T09:00:00Z'),
+    lastMessageAt: new Date('2026-11-21T10:30:00Z'),
+    resolvedAt: null,
+    updatedAt: new Date('2026-11-21T10:31:00Z'),
+    assignee,
+    _count: { messages: 0 },
+    messages: [],
+  });
+
+  it('assigns an active user and returns the updated ticket', async () => {
+    userFindUnique.mockResolvedValueOnce({ deletedAt: null });
+    ticketUpdate.mockResolvedValueOnce({ id: 7 });
+    findUnique.mockResolvedValueOnce(row({ id: 'u-1', name: 'Agent Smith' }));
+
+    const ticket = await updateTicket(7, { assigneeId: 'u-1' });
+
+    expect(userFindUnique.mock.lastCall?.[0].where).toEqual({ id: 'u-1' });
+    expect(ticketUpdate.mock.lastCall?.[0]).toMatchObject({
+      where: { id: 7 },
+      data: { assigneeId: 'u-1' },
+    });
+    expect(ticket.assignee).toEqual({ id: 'u-1', name: 'Agent Smith' });
+  });
+
+  it('unassigns without looking up a user', async () => {
+    userFindUnique.mockClear();
+    ticketUpdate.mockResolvedValueOnce({ id: 7 });
+    findUnique.mockResolvedValueOnce(row(null));
+
+    const ticket = await updateTicket(7, { assigneeId: null });
+
+    expect(userFindUnique).not.toHaveBeenCalled();
+    expect(ticketUpdate.mock.lastCall?.[0].data).toEqual({ assigneeId: null });
+    expect(ticket.assignee).toBeNull();
+  });
+
+  it.each([
+    ['an unknown user', null],
+    ['a deleted user', { deletedAt: new Date() }],
+  ])('rejects %s with 400 and changes nothing', async (_name, user) => {
+    ticketUpdate.mockClear();
+    userFindUnique.mockResolvedValueOnce(user);
+
+    const error = await updateTicket(7, { assigneeId: 'u-x' }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(HttpError);
+    expect(error).toMatchObject({ status: 400, message: 'Assignee not found' });
+    expect(ticketUpdate).not.toHaveBeenCalled();
+  });
+
+  it('throws a 404 when the ticket does not exist', async () => {
+    ticketUpdate.mockRejectedValueOnce(Object.assign(new Error('not found'), { code: 'P2025' }));
+
+    const error = await updateTicket(99, { assigneeId: null }).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ status: 404, message: 'Ticket not found' });
+  });
+
+  it('rethrows other database errors', async () => {
+    ticketUpdate.mockRejectedValueOnce(new Error('connection lost'));
+
+    await expect(updateTicket(7, { assigneeId: null })).rejects.toThrow('connection lost');
+  });
+});
+
+describe('updateTicketSchema', () => {
+  it('accepts a user id or null', () => {
+    expect(updateTicketSchema.parse({ assigneeId: 'u-1' })).toEqual({ assigneeId: 'u-1' });
+    expect(updateTicketSchema.parse({ assigneeId: null })).toEqual({ assigneeId: null });
+  });
+
+  it.each([
+    ['a missing assigneeId', {}],
+    ['a blank id', { assigneeId: '  ' }],
+    ['a non-string id', { assigneeId: 5 }],
+    ['an unknown key', { assigneeId: null, status: 'closed' }],
+  ])('rejects %s', (_name, body) => {
+    expect(updateTicketSchema.safeParse(body).success).toBe(false);
   });
 });

@@ -755,7 +755,7 @@ test.describe('Tickets page', () => {
       '',
     );
     await expect(status).toContainText('All statuses');
-    await expect(filterBar(page).getByRole('button', { name: 'Clear filters' })).toBeHidden();
+    await expect(filterBar(page).getByRole('button', { name: 'Clear filters' })).toBeDisabled();
   });
 
   test('Clear filters keeps the sort', async ({ adminPage: page }) => {

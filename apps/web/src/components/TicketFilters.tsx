@@ -149,12 +149,11 @@ export function TicketFilters({ query, onChange, onClear }: TicketFiltersProps) 
         </div>
       ))}
 
-      {hasActiveFilters(query) && (
-        <Button variant="ghost" onClick={onClear}>
-          <X aria-hidden="true" />
-          Clear filters
-        </Button>
-      )}
+      {/* Always shown (keeps the bar from shifting); usable only while something is filtered. */}
+      <Button variant="ghost" onClick={onClear} disabled={!hasActiveFilters(query)}>
+        <X aria-hidden="true" />
+        Clear filters
+      </Button>
     </div>
   );
 }
