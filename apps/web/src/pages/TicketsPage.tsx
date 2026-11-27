@@ -101,7 +101,7 @@ const columns = columnHelper.columns([
     cell: ({ row }) => (
       <>
         <div>{row.original.studentName}</div>
-        <div className="text-xs text-muted-foreground">{row.original.studentEmail}</div>
+        <div className="text-sm text-muted-foreground">{row.original.studentEmail}</div>
       </>
     ),
   }),

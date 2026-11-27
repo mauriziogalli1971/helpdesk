@@ -28,7 +28,7 @@ import { POSTMARK_WEBHOOK_PASSWORD, POSTMARK_WEBHOOK_USER } from './webhook-cred
 // The DB is reset once per run and shared with other specs: every test creates its own ticket
 // through the Postmark webhook (unique sender, unique ids) and scopes list lookups with `?q=`.
 // Users created here are unique per test and are the only ones deleted (never the seeded ones).
-// Not covered yet: outbound ("Agent") messages — nothing can create them yet (replies come later).
+// Outbound ("Agent") messages and the reply form: see ticket-replies.spec.ts.
 
 const WEBHOOK_PATH = '/api/webhooks/postmark';
 

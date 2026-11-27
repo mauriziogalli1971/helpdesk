@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { ArrowLeft } from 'lucide-react';
 import { AssigneeSelect } from '@/components/AssigneeSelect';
+import { ReplyForm } from '@/components/ReplyForm';
 import { TicketFieldSelect } from '@/components/TicketFieldSelect';
 import { TextLink } from '@/components/TextLink';
 import { Label } from '@/components/ui/label';
@@ -53,7 +54,7 @@ export function TicketDetailPage() {
     <div className="flex flex-col gap-6">
       <TextLink
         to={backHref}
-        className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+        className="inline-flex w-fit items-center gap-1 text-base text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft aria-hidden="true" className="size-4" />
         Back to tickets
@@ -93,7 +94,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
   return (
     <>
       <header className="flex flex-col gap-2">
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <div className="flex items-center gap-2 text-base text-muted-foreground">
           <span className="tabular-nums">#{ticket.id}</span>
           <Badge variant={statusVariant[ticket.status]}>{statusLabel[ticket.status]}</Badge>
         </div>
@@ -116,6 +117,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
               ))}
             </ol>
           )}
+          <ReplyForm key={ticket.id} ticket={ticket} />
         </section>
 
         <aside aria-labelledby="details-heading">
@@ -126,7 +128,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
               </h2>
             </CardHeader>
             <CardContent>
-              <dl className="grid gap-4 text-sm">
+              <dl className="grid gap-4 text-base">
                 <Detail term="Status" labelFor={STATUS_SELECT_ID}>
                   <TicketFieldSelect
                     id={STATUS_SELECT_ID}
@@ -192,13 +194,13 @@ function MessageCard({ message }: { message: TicketMessage }) {
       <CardHeader className="flex flex-row flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
           <span className="font-medium">{message.fromName || message.fromEmail}</span>
-          <span className="break-all text-sm text-muted-foreground">{message.fromEmail}</span>
+          <span className="break-all text-base text-muted-foreground">{message.fromEmail}</span>
           <Badge variant="outline">{fromAgent ? 'Agent' : 'Student'}</Badge>
         </div>
-        <DateTime iso={message.sentAt} className="text-sm text-muted-foreground" />
+        <DateTime iso={message.sentAt} className="text-base text-muted-foreground" />
       </CardHeader>
       <CardContent>
-        <p className="text-sm break-words whitespace-pre-wrap">{message.body}</p>
+        <p className="text-base break-words whitespace-pre-wrap">{message.body}</p>
       </CardContent>
     </Card>
   );

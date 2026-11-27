@@ -29,7 +29,7 @@ export function DashboardPage() {
   return (
     <div>
       <h1 className="mb-4 text-2xl font-semibold">Dashboard</h1>
-      <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
+      <div className="rounded-lg border border-slate-200 bg-white p-4 text-base">
         <span className="font-medium">API status: </span>
         {error ? (
           <span className="text-red-600">unreachable ({error})</span>

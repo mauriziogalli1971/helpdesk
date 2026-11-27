@@ -33,7 +33,7 @@ export function RootLayout() {
                 to={item.to}
                 end={item.end}
                 className={({ isActive }) =>
-                  `rounded-md px-3 py-2 text-sm ${
+                  `rounded-md px-3 py-2 text-base ${
                     isActive ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-100'
                   }`
                 }
@@ -44,19 +44,19 @@ export function RootLayout() {
         </nav>
         {session && (
           <div className="mt-auto border-t border-slate-200 pt-4">
-            <div className="truncate text-sm font-medium">{session.user.name}</div>
-            <div className="mb-3 truncate text-xs text-slate-500">{session.user.email}</div>
+            <div className="truncate text-base font-medium">{session.user.name}</div>
+            <div className="mb-3 truncate text-sm text-slate-500">{session.user.email}</div>
             <button
               type="button"
               onClick={handleSignOut}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-base text-slate-700 hover:bg-slate-100"
             >
               Sign out
             </button>
           </div>
         )}
       </aside>
-      <main className="flex-1 p-8">
+      <main className="min-w-0 flex-1 p-8">
         <Outlet />
       </main>
     </div>

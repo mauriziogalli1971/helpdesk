@@ -1,13 +1,16 @@
 import { Router } from 'express';
 import {
+  createReplySchema,
   listTicketsQuerySchema,
   ticketIdParamSchema,
   updateTicketSchema,
+  type CreateReplyResponse,
   type GetTicketResponse,
   type ListTicketsResponse,
   type UpdateTicketResponse,
 } from '@ticket/shared';
 import { requireAuth } from '../middleware/require-auth.js';
+import { sendReply } from '../services/replies.js';
 import { getTicket, listTickets, updateTicket } from '../services/tickets.js';
 
 export const ticketsRouter = Router();
@@ -35,4 +38,16 @@ ticketsRouter.patch('/:id', async (req, res) => {
   const input = updateTicketSchema.parse(req.body);
   const body: UpdateTicketResponse = { ticket: await updateTicket(id, input) };
   res.json(body);
+});
+
+/**
+ * Emails a reply to the student and adds it to the thread (`resolve: true` also resolves the
+ * ticket). 400 invalid body, 404 unknown ticket, 409 closed ticket, 502 email not sent.
+ */
+ticketsRouter.post('/:id/replies', async (req, res) => {
+  const { id } = ticketIdParamSchema.parse(req.params);
+  const input = createReplySchema.parse(req.body);
+  const author = { name: res.locals.auth.user.name };
+  const body: CreateReplyResponse = { ticket: await sendReply(id, input, author) };
+  res.status(201).json(body);
 });

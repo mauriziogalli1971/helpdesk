@@ -426,9 +426,7 @@ describe('TicketDetailPage status and category', () => {
     serveTicket({ ...ticket, priority: null });
     renderPage();
 
-    expect(await screen.findByRole('combobox', { name: 'Priority' })).toHaveTextContent(
-      'Not set',
-    );
+    expect(await screen.findByRole('combobox', { name: 'Priority' })).toHaveTextContent('Not set');
   });
 
   it('does not save when the current value is picked again', async () => {
@@ -460,5 +458,155 @@ describe('TicketDetailPage status and category', () => {
 
     expect(await screen.findByRole('status')).toHaveTextContent('Saving category…');
     expect(screen.getByRole('combobox', { name: 'Category' })).toHaveAttribute('data-disabled');
+  });
+});
+
+describe('TicketDetailPage reply', () => {
+  const openTicket: TicketDetail = { ...ticket, status: TicketStatus.Open, resolvedAt: null };
+  const sentReply = {
+    id: 'm-3',
+    direction: MessageDirection.Outbound,
+    fromName: ME.name,
+    fromEmail: 'support@example.com',
+    body: 'Here is the fix.',
+    sentAt: '2026-11-23T08:00:00.000Z',
+  };
+
+  /** POST answers with the reply appended (and resolved when asked). */
+  function serveReply(start: TicketDetail, post?: Handler) {
+    return serve({
+      'GET /api/tickets/7': () => Response.json({ ticket: start } satisfies GetTicketResponse),
+      'GET /api/assignees': () => Response.json({ assignees } satisfies ListAssigneesResponse),
+      'POST /api/tickets/7/replies':
+        post ??
+        ((init) => {
+          const { resolve } = JSON.parse(String(init?.body)) as { resolve?: boolean };
+          return Response.json(
+            {
+              ticket: {
+                ...start,
+                ...(resolve && { status: TicketStatus.Resolved, resolvedAt: sentReply.sentAt }),
+                messages: [...start.messages, sentReply],
+              },
+            },
+            { status: 201 },
+          );
+        }),
+    });
+  }
+
+  const replyBox = () => screen.getByRole('textbox', { name: 'Reply' });
+  const postBodies = (fetchMock: ReturnType<typeof serve>) =>
+    fetchMock.mock.calls
+      .filter(([, init]) => init?.method === 'POST')
+      .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+  const messageBodies = () =>
+    within(screen.getByRole('region', { name: 'Messages' }))
+      .getAllByRole('listitem')
+      .map((li) => li.querySelector('p')?.textContent);
+
+  it('sends the reply, shows it in the thread and clears the box', async () => {
+    const fetchMock = serveReply(openTicket);
+    renderPage();
+
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Reply' }), {
+      target: { value: '  Here is the fix.  ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+
+    await waitFor(() => expect(messageBodies()).toContain('Here is the fix.'));
+    expect(postBodies(fetchMock)).toEqual([{ body: 'Here is the fix.' }]);
+    await waitFor(() => expect(replyBox()).toHaveValue(''));
+    expect(screen.getByText('Open', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
+  });
+
+  it('"Send & resolve" also resolves the ticket', async () => {
+    const fetchMock = serveReply(openTicket);
+    renderPage();
+
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Reply' }), {
+      target: { value: 'Fixed.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send & resolve' }));
+
+    await waitFor(() => expect(detailValue('Resolved')).toBeInTheDocument());
+    expect(postBodies(fetchMock)).toEqual([{ body: 'Fixed.', resolve: true }]);
+    // Resolved now, so only plain "Send reply" is left.
+    expect(screen.queryByRole('button', { name: 'Send & resolve' })).not.toBeInTheDocument();
+  });
+
+  it('sends with Ctrl+Enter', async () => {
+    const fetchMock = serveReply(openTicket);
+    renderPage();
+
+    const box = await screen.findByRole('textbox', { name: 'Reply' });
+    fireEvent.change(box, { target: { value: 'Quick one.' } });
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+
+    await waitFor(() => expect(postBodies(fetchMock)).toEqual([{ body: 'Quick one.' }]));
+  });
+
+  it('does not send a blank reply', async () => {
+    const fetchMock = serveReply(openTicket);
+    renderPage();
+
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Reply' }), {
+      target: { value: '   ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+
+    expect(await screen.findByText('Write a reply first')).toBeInTheDocument();
+    expect(replyBox()).toHaveAttribute('aria-invalid', 'true');
+    expect(postBodies(fetchMock)).toEqual([]);
+  });
+
+  it('keeps the text and shows the error when sending fails', async () => {
+    serveReply(openTicket, () =>
+      Response.json({ error: 'Could not send the email' }, { status: 502 }),
+    );
+    renderPage();
+
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Reply' }), {
+      target: { value: 'Do not lose me.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not send the reply: Could not send the email',
+    );
+    expect(replyBox()).toHaveValue('Do not lose me.');
+  });
+
+  it('disables sending and announces it while the reply is on its way', async () => {
+    serveReply(openTicket, () => new Promise<Response>(() => {}));
+    renderPage();
+
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Reply' }), {
+      target: { value: 'Hello' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Sending reply…');
+    expect(screen.getByRole('button', { name: 'Send reply' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send & resolve' })).toBeDisabled();
+  });
+
+  it('names the recipient and offers no "Send & resolve" on a resolved ticket', async () => {
+    serveReply(ticket);
+    renderPage();
+
+    await screen.findByRole('textbox', { name: 'Reply' });
+    expect(screen.getByText(/Emailed to Stu Dent <stu@example.com>/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send & resolve' })).not.toBeInTheDocument();
+  });
+
+  it('replaces the form with a note on a closed ticket', async () => {
+    serveReply({ ...ticket, status: TicketStatus.Closed });
+    renderPage();
+
+    expect(
+      await screen.findByText('This ticket is closed. Reopen it to reply.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Reply' })).not.toBeInTheDocument();
   });
 });

@@ -95,15 +95,15 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 ## Phase 6 — Email Intake & Replies
 
 - [ ] 6.1 Postmark account, server and sender signature (document setup in README) _(inbound setup documented in `docs/postmark-setup.md`; account and sender signature pending)_
-- [ ] 6.2 Email service module wrapping Postmark send
-- [ ] 6.3 `POST /api/tickets/:id/replies` — store outbound message and send email
-- [ ] 6.4 Outbound threading: `Message-ID`, `In-Reply-To`, `References`, `[#ticketId]` subject token _(security: inbound matching trusts the spoofable `From` + guessable `[#id]` — add an unguessable token (e.g. HMAC plus-address Reply-To or random outbound Message-ID) and/or require SPF/DKIM pass before appending)_
+- [x] 6.2 Email service module wrapping Postmark send _(`email/send-email.ts`; log-only without `POSTMARK_SERVER_TOKEN`)_
+- [x] 6.3 `POST /api/tickets/:id/replies` — store outbound message and send email _(send first; `resolve: true` also resolves; closed → 409)_
+- [ ] 6.4 Outbound threading: `Message-ID`, `In-Reply-To`, `References`, `[#ticketId]` subject token _(headers + token done in `email/outbound.ts`; still open — security: inbound matching trusts the spoofable `From` + guessable `[#id]` — add an unguessable token (e.g. HMAC plus-address Reply-To or random outbound Message-ID) and/or require SPF/DKIM pass before appending)_
 - [x] 6.5 `POST /api/webhooks/postmark` with basic-auth protection _(+ `express-rate-limit`, production only)_
 - [x] 6.6 Parse inbound payload (sender, subject, text body, headers); strip quoted reply text
 - [x] 6.7 Thread matching: headers first, subject token fallback _(only if the sender is the ticket's student)_
 - [x] 6.8 Create new ticket or append message to the existing one _(replies to closed tickets start a new ticket)_
 - [x] 6.9 Ignore auto-replies (`Auto-Submitted`) and duplicate `Message-ID`s
-- [ ] 6.10 Frontend: reply composer on ticket detail
+- [x] 6.10 Frontend: reply composer on ticket detail _(`ReplyForm`: Send reply / Send & resolve)_
 - [ ] 6.11 Frontend: "Simulate inbound email" admin page (posts webhook-shaped payload)
 - [ ] 6.12 Tests: threading logic, duplicate handling, webhook auth _(parser unit tests in `apps/api` + E2E `email-intake.spec.ts`; DB-level integration tests wait for 3.14a)_
 

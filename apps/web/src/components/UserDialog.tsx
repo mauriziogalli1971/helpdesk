@@ -225,12 +225,12 @@ function TextField({ label, hint, error, ...inputProps }: TextFieldProps) {
       <Label htmlFor={id}>{label}</Label>
       <Input id={id} aria-invalid={!!error} aria-describedby={describedBy} {...inputProps} />
       {hint && (
-        <p id={hintId} className="text-xs text-muted-foreground">
+        <p id={hintId} className="text-sm text-muted-foreground">
           {hint}
         </p>
       )}
       {error && (
-        <p id={errorId} className="text-xs text-destructive">
+        <p id={errorId} className="text-sm text-destructive">
           {error}
         </p>
       )}

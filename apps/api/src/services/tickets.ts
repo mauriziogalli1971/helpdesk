@@ -209,6 +209,17 @@ export async function getTicket(id: number): Promise<TicketDetail> {
   };
 }
 
+/**
+ * How a status change moves `resolvedAt` (the start of the auto-close clock): now when the
+ * ticket becomes resolved, null when it's reopened, unchanged (`undefined`) otherwise — a
+ * resolved ticket that is resolved again or closed keeps its time.
+ */
+export function resolvedAtChange(current: Status, next: TicketStatus): Date | null | undefined {
+  if (next === TicketStatus.Resolved && current !== Status.resolved) return new Date();
+  if (next === TicketStatus.Open) return null;
+  return undefined;
+}
+
 /** Prisma's "record to update not found". */
 const isRecordNotFound = (err: unknown) =>
   typeof err === 'object' && err !== null && 'code' in err && err.code === 'P2025';
@@ -246,11 +257,8 @@ export async function updateTicket(id: number, input: UpdateTicketInput): Promis
         const [current] = await tx.$queryRaw<{ status: Status }[]>`
           SELECT "status" FROM "ticket" WHERE "id" = ${id} FOR UPDATE`;
         if (!current) throw new HttpError(404, 'Ticket not found');
-        if (status === TicketStatus.Resolved && current.status !== Status.resolved) {
-          data.resolvedAt = new Date();
-        } else if (status === TicketStatus.Open) {
-          data.resolvedAt = null;
-        }
+        const resolvedAt = resolvedAtChange(current.status, status);
+        if (resolvedAt !== undefined) data.resolvedAt = resolvedAt;
       }
       await tx.ticket.update({ where: { id }, data, select: { id: true } });
     });

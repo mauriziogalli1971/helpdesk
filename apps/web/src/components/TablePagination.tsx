@@ -74,7 +74,7 @@ export function TablePagination({
   return (
     <nav
       aria-label="Pagination"
-      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 text-sm"
+      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 text-base"
     >
       <p aria-live="polite" className="text-muted-foreground">
         {range}

@@ -66,7 +66,7 @@ export function LoginPage() {
                 aria-invalid={!!errors.email}
                 {...register('email')}
               />
-              {errors.email && <p className="text-xs text-destructive">{errors.email.message}</p>}
+              {errors.email && <p className="text-sm text-destructive">{errors.email.message}</p>}
             </div>
 
             <div className="grid gap-2">
@@ -94,7 +94,7 @@ export function LoginPage() {
                 </Button>
               </div>
               {errors.password && (
-                <p className="text-xs text-destructive">{errors.password.message}</p>
+                <p className="text-sm text-destructive">{errors.password.message}</p>
               )}
             </div>
 

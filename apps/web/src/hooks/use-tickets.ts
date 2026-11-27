@@ -1,5 +1,13 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import type {
+  CreateReplyInput,
+  CreateReplyResponse,
   GetTicketResponse,
   ListTicketsQuery,
   ListTicketsResponse,
@@ -39,25 +47,47 @@ export function useTicket(id: string) {
 }
 
 /**
- * Changes a ticket (for now: its assignee). The response replaces the cached detail right
- * away; the lists refetch, since the change can move the ticket in or out of a filter.
+ * A mutation answered with the whole ticket: the response replaces the cached detail right
+ * away; the lists refetch, since the change can move the ticket in or out of a filter or
+ * change its order (last activity).
  */
+function ticketSaved(queryClient: QueryClient, id: string, ticket: TicketDetail) {
+  queryClient.setQueryData(ticketKey(id), ticket);
+  return queryClient.invalidateQueries({
+    queryKey: ticketsKey,
+    // The detail was just set from the response; refetch only the lists.
+    predicate: (query) => query.queryKey[1] !== 'detail',
+  });
+}
+
+const jsonRequest = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+/** Changes a ticket's assignee / status / category / priority. */
 export function useUpdateTicket(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: UpdateTicketInput) =>
-      apiFetch<UpdateTicketResponse>(`/tickets/${encodeURIComponent(id)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      }).then((r) => r.ticket),
-    onSuccess: (ticket: TicketDetail) => {
-      queryClient.setQueryData(ticketKey(id), ticket);
-      return queryClient.invalidateQueries({
-        queryKey: ticketsKey,
-        // The detail was just set from the response; refetch only the lists.
-        predicate: (query) => query.queryKey[1] !== 'detail',
-      });
-    },
+      apiFetch<UpdateTicketResponse>(
+        `/tickets/${encodeURIComponent(id)}`,
+        jsonRequest('PATCH', input),
+      ).then((r) => r.ticket),
+    onSuccess: (ticket: TicketDetail) => ticketSaved(queryClient, id, ticket),
+  });
+}
+
+/** Emails a reply to the student (optionally resolving the ticket); answers with the ticket. */
+export function useCreateReply(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateReplyInput) =>
+      apiFetch<CreateReplyResponse>(
+        `/tickets/${encodeURIComponent(id)}/replies`,
+        jsonRequest('POST', input),
+      ).then((r) => r.ticket),
+    onSuccess: (ticket: TicketDetail) => ticketSaved(queryClient, id, ticket),
   });
 }
