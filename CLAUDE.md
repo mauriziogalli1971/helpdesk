@@ -36,6 +36,8 @@ Before adding a dependency, check its latest version and peer/engine requirement
 
 npm workspaces: `apps/web` (React + Vite), `apps/api` (Express), `packages/shared` (shared types/Zod schemas, built to `dist`).
 
+`packages/shared/src` has one module per concern (`roles.ts`, `auth.ts`, `users.ts`, `pagination.ts`, `ticket-enums.ts`, `tickets.ts`, `ticket-list.ts`, `ticket-updates.ts`, `replies.ts`, `assignees.ts`, `webhooks.ts`, …), re-exported by the `index.ts` barrel — consumers always import from `@ticket/shared`. Put new exports in the matching module (or a new one added to the barrel); relative imports use `.js`.
+
 ## Authentication (Better Auth)
 
 - **Server** `apps/api/src/auth.ts`: Prisma adapter, email/password only, **sign-up disabled** (users are created by an admin / the seed). Database sessions — no JWTs, no cookie cache. Env: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`; `trustedOrigins` = `WEB_ORIGIN`.
