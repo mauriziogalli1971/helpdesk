@@ -11,7 +11,7 @@ import { LoadingStatus } from '@/components/PageSkeleton';
 import { useUpdateTicket } from '@/hooks/use-tickets';
 
 /** Ticket fields edited with a plain list of values (the assignee has `AssigneeSelect`). */
-type Field = 'status' | 'category';
+type Field = 'status' | 'category' | 'priority';
 
 interface Item<F extends Field> {
   value: NonNullable<TicketDetail[F]>;
@@ -20,7 +20,7 @@ interface Item<F extends Field> {
 
 /**
  * One ticket field as a select that saves on change. The select stays on the server's value
- * until the PATCH answers; a `null` value (category not classified yet) shows "Not set" and
+ * until the PATCH answers; a `null` value (category / priority not classified yet) shows "Not set" and
  * can't be picked again.
  */
 export function TicketFieldSelect<F extends Field>({

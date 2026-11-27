@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   Category,
   listTicketsQuerySchema,
+  Priority,
   TicketStatus,
   ticketIdParamSchema,
   TICKET_SORT_COLUMNS,
@@ -500,14 +501,35 @@ describe('updateTicket status and category', () => {
     expect(ticket.category).toBe(Category.RefundRequest);
   });
 
+  it('changes the priority without locking the status or looking up a user', async () => {
+    findUnique.mockReset();
+    lockStatus.mockClear();
+    userFindUnique.mockClear();
+    ticketUpdate.mockResolvedValueOnce({ id: 7 });
+    findUnique.mockResolvedValueOnce({ ...detailRow, priority: 'high' });
+
+    const ticket = await updateTicket(7, { priority: Priority.High });
+
+    expect(ticketUpdate.mock.lastCall?.[0].data).toEqual({ priority: 'high' });
+    expect(lockStatus).not.toHaveBeenCalled();
+    expect(userFindUnique).not.toHaveBeenCalled();
+    expect(ticket.priority).toBe(Priority.High);
+  });
+
   it('applies several fields in one update', async () => {
     userFindUnique.mockResolvedValueOnce({ deletedAt: null });
     const data = await patchStatus('open', {
       assigneeId: 'u-1',
       status: TicketStatus.Closed,
       category: Category.GeneralQuestion,
+      priority: Priority.Low,
     });
-    expect(data).toEqual({ assigneeId: 'u-1', status: 'closed', category: 'general_question' });
+    expect(data).toEqual({
+      assigneeId: 'u-1',
+      status: 'closed',
+      category: 'general_question',
+      priority: 'low',
+    });
   });
 
   it('returns 404 when the ticket is missing on the status read, without updating', async () => {
@@ -533,7 +555,13 @@ describe('updateTicketSchema', () => {
     expect(updateTicketSchema.parse({ category: 'technical_question' })).toEqual({
       category: 'technical_question',
     });
-    const all = { assigneeId: null, status: 'closed', category: 'general_question' };
+    expect(updateTicketSchema.parse({ priority: 'medium' })).toEqual({ priority: 'medium' });
+    const all = {
+      assigneeId: null,
+      status: 'closed',
+      category: 'general_question',
+      priority: 'high',
+    };
     expect(updateTicketSchema.parse(all)).toEqual(all);
   });
 
@@ -542,7 +570,9 @@ describe('updateTicketSchema', () => {
     ['only undefined fields', { status: undefined }],
     ['a blank id', { assigneeId: '  ' }],
     ['a non-string id', { assigneeId: 5 }],
-    ['an unknown key', { assigneeId: null, priority: 'high' }],
+    ['an unknown key', { assigneeId: null, subject: 'Hacked' }],
+    ['an unknown priority', { priority: 'urgent' }],
+    ['a null priority', { priority: null }],
     ['an unknown status', { status: 'pending' }],
     ['an unknown category', { category: 'billing' }],
     ['a null status', { status: null }],

@@ -15,7 +15,11 @@ import {
 import { prisma } from '../db/prisma.js';
 import { HttpError } from '../errors.js';
 import { Prisma } from '../generated/prisma/client.js';
-import { Category as PrismaCategory, Status } from '../generated/prisma/enums.js';
+import {
+  Category as PrismaCategory,
+  Priority as PrismaPriority,
+  Status,
+} from '../generated/prisma/enums.js';
 
 /**
  * ORDER BY expression per sort column, for `ticket t LEFT JOIN "user" u`.
@@ -217,7 +221,7 @@ const isRecordNotFound = (err: unknown) =>
  * it's reopened. Editing isn't message activity, so `lastMessageAt` stays.
  */
 export async function updateTicket(id: number, input: UpdateTicketInput): Promise<TicketDetail> {
-  const { assigneeId, status, category } = input;
+  const { assigneeId, status, category, priority } = input;
   const data: Prisma.TicketUncheckedUpdateInput = {};
 
   if (assigneeId !== undefined) {
@@ -232,6 +236,7 @@ export async function updateTicket(id: number, input: UpdateTicketInput): Promis
   }
   if (status !== undefined) data.status = status as Status;
   if (category !== undefined) data.category = category as PrismaCategory;
+  if (priority !== undefined) data.priority = priority as PrismaPriority;
 
   try {
     await prisma.$transaction(async (tx) => {

@@ -152,7 +152,7 @@ describe('TicketDetailPage', () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/tickets/7');
     expect(screen.getByText('#7')).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('Resolved');
-    expect(detailValue('Priority')).toHaveTextContent('High');
+    expect(screen.getByRole('combobox', { name: 'Priority' })).toHaveTextContent('High');
     expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent('Not set');
     expect(screen.getByRole('combobox', { name: 'Assignee' })).toHaveTextContent('Agent Smith');
     expect(detailValue('Student')).toHaveTextContent('Stu Dentstu@example.com');
@@ -408,6 +408,27 @@ describe('TicketDetailPage status and category', () => {
       ),
     );
     expect(patchBodies(fetchMock)).toEqual([{ category: Category.RefundRequest }]);
+  });
+
+  it('changes the priority', async () => {
+    const fetchMock = serveTicket(ticket, echoPatch);
+    renderPage();
+
+    await choose('Priority', 'Low');
+
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Priority' })).toHaveTextContent('Low'),
+    );
+    expect(patchBodies(fetchMock)).toEqual([{ priority: Priority.Low }]);
+  });
+
+  it('shows "Not set" for an unclassified priority', async () => {
+    serveTicket({ ...ticket, priority: null });
+    renderPage();
+
+    expect(await screen.findByRole('combobox', { name: 'Priority' })).toHaveTextContent(
+      'Not set',
+    );
   });
 
   it('does not save when the current value is picked again', async () => {

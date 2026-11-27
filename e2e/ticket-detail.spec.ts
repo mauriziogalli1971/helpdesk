@@ -22,13 +22,13 @@ import { POSTMARK_WEBHOOK_PASSWORD, POSTMARK_WEBHOOK_USER } from './webhook-cred
 // Ticket detail: `GET /api/tickets/:id` and the /tickets/:id page (opened from a list row or
 // the subject link, back link back to the filtered list, not-found states), plus manual
 // assignment: `PATCH /api/tickets/:id`, `GET /api/assignees` and the "Assignee" select /
-// "Assign to me" on the page; and status / category editing (same PATCH, `resolvedAt` rules,
-// the "Status" / "Category" selects, the list's status / category filters).
+// "Assign to me" on the page; and status / category / priority editing (same PATCH, `resolvedAt`
+// rules, the "Status" / "Category" / "Priority" selects, the list's status / category / priority
+// filters).
 // The DB is reset once per run and shared with other specs: every test creates its own ticket
 // through the Postmark webhook (unique sender, unique ids) and scopes list lookups with `?q=`.
 // Users created here are unique per test and are the only ones deleted (never the seeded ones).
-// Not covered yet: priority values and outbound ("Agent") messages — nothing can set them yet
-// (AI triage and replies come later).
+// Not covered yet: outbound ("Agent") messages — nothing can create them yet (replies come later).
 
 const WEBHOOK_PATH = '/api/webhooks/postmark';
 
@@ -187,6 +187,7 @@ const messageItems = (page: Page) =>
 const assigneeSelect = (page: Page) => page.getByRole('combobox', { name: 'Assignee' });
 const statusSelect = (page: Page) => page.getByRole('combobox', { name: 'Status' });
 const categorySelect = (page: Page) => page.getByRole('combobox', { name: 'Category' });
+const prioritySelect = (page: Page) => page.getByRole('combobox', { name: 'Priority' });
 
 const assignToMeButton = (page: Page) => page.getByRole('button', { name: 'Assign to me' });
 
@@ -296,7 +297,7 @@ async function expectThreadShown(page: Page, thread: Thread) {
 
   await expect(statusBadge(page, thread.ticketId)).toHaveText('Open');
   await expect(statusSelect(page)).toContainText('Open');
-  await expect(detail(page, 'Priority')).toHaveText('Not set');
+  await expect(prioritySelect(page)).toContainText('Not set');
   await expect(categorySelect(page)).toContainText('Not set');
   await expect(assigneeSelect(page)).toContainText('Unassigned');
   await expect(detail(page, 'Student')).toContainText(thread.sender.name);
@@ -636,16 +637,19 @@ test.describe('Ticket assignment API', () => {
       { status: null },
       { category: null },
       { category: 'billing' },
-      { priority: 'high' },
+      { priority: null },
+      { priority: 'urgent' },
+      { priority: 'High' },
+      { subject: 'Changed' },
       // Strict: one unknown key rejects the whole body, valid fields included.
-      { assigneeId: agentId, status: 'closed', priority: 'high' },
+      { assigneeId: agentId, status: 'closed', priority: 'high', subject: 'Changed' },
     ]) {
       const res = await patchTicket(adminRequest, thread.ticketId, body);
       expect(res.status(), `PATCH ${JSON.stringify(body)}`).toBe(400);
     }
 
     const after = await fetchTicket(adminRequest, thread.ticketId);
-    expect(after).toMatchObject({ status: 'open', category: null, assignee: null });
+    expect(after).toMatchObject({ status: 'open', category: null, priority: null, assignee: null });
     expect(after).toEqual(before);
   });
 
@@ -806,9 +810,13 @@ test.describe('Ticket assignment on the detail page', () => {
   });
 });
 
-test.describe('Ticket status and category API', () => {
-  test('PATCH with a status or category body requires a session', async ({ request }) => {
-    for (const data of [{ status: 'resolved' }, { category: 'refund_request' }]) {
+test.describe('Ticket status, category and priority API', () => {
+  test('PATCH with a status, category or priority body requires a session', async ({ request }) => {
+    for (const data of [
+      { status: 'resolved' },
+      { category: 'refund_request' },
+      { priority: 'high' },
+    ]) {
       const res = await request.patch('/api/tickets/1', { data, headers: ORIGIN_HEADER });
       expect(res.status(), `PATCH ${JSON.stringify(data)}`).toBe(401);
     }
@@ -885,6 +893,43 @@ test.describe('Ticket status and category API', () => {
     expect((await fetchTicket(adminRequest, thread.ticketId)).category).toBe('refund_request');
   });
 
+  test('a priority change persists and touches nothing else', async ({ request, adminRequest }) => {
+    const thread = await createThread(request, 'priority-patch');
+    const before = await fetchTicket(adminRequest, thread.ticketId);
+    expect(before.priority).toBeNull();
+
+    const updated = await updateTicket(adminRequest, thread.ticketId, { priority: 'high' });
+
+    // Everything else, incl. lastMessageAt and resolvedAt, stays as it was.
+    expect(updated).toEqual({
+      ...before,
+      priority: 'high',
+      updatedAt: expect.stringMatching(ISO_DATE),
+    });
+    expect(await fetchTicket(adminRequest, thread.ticketId)).toEqual(updated);
+
+    const lowered = await updateTicket(adminRequest, thread.ticketId, { priority: 'low' });
+    expect(lowered.priority).toBe('low');
+    expect((await fetchTicket(adminRequest, thread.ticketId)).priority).toBe('low');
+  });
+
+  test('a priority change on a resolved ticket keeps its resolvedAt', async ({
+    request,
+    adminRequest,
+  }) => {
+    const thread = await createThread(request, 'priority-resolved');
+    const resolved = await updateTicket(adminRequest, thread.ticketId, { status: 'resolved' });
+
+    const updated = await updateTicket(adminRequest, thread.ticketId, { priority: 'medium' });
+
+    expect(updated).toMatchObject({
+      status: 'resolved',
+      priority: 'medium',
+      resolvedAt: resolved.resolvedAt,
+      lastMessageAt: resolved.lastMessageAt,
+    });
+  });
+
   test('one body can change assignee, status and category together', async ({
     request,
     adminRequest,
@@ -903,6 +948,28 @@ test.describe('Ticket status and category API', () => {
       status: 'resolved',
       category: 'general_question',
       resolvedAt: expect.stringMatching(ISO_DATE),
+    });
+    expect(await fetchTicket(adminRequest, thread.ticketId)).toEqual(ticket);
+  });
+
+  test('one body can change status, category and priority together', async ({
+    request,
+    adminRequest,
+  }) => {
+    const thread = await createThread(request, 'patch-combined-priority');
+
+    const ticket = await updateTicket(adminRequest, thread.ticketId, {
+      status: 'closed',
+      category: 'technical_question',
+      priority: 'medium',
+    });
+
+    expect(ticket).toMatchObject({
+      status: 'closed',
+      category: 'technical_question',
+      priority: 'medium',
+      // Closed without being resolved first.
+      resolvedAt: null,
     });
     expect(await fetchTicket(adminRequest, thread.ticketId)).toEqual(ticket);
   });
@@ -929,10 +996,31 @@ test.describe('Ticket status and category API', () => {
     });
   });
 
-  test('returns 404 for an unknown ticket with a status or category body', async ({
+  test('agents can change the priority', async ({ request, adminRequest, playwright }) => {
+    const thread = await createThread(request, 'priority-agent');
+    const before = await fetchTicket(adminRequest, thread.ticketId);
+    const agentRequest = await newAgentRequest(playwright);
+    try {
+      const updated = await updateTicket(agentRequest, thread.ticketId, { priority: 'high' });
+      expect(updated.priority).toBe('high');
+    } finally {
+      await agentRequest.dispose();
+    }
+    expect(await fetchTicket(adminRequest, thread.ticketId)).toMatchObject({
+      priority: 'high',
+      resolvedAt: null,
+      lastMessageAt: before.lastMessageAt,
+    });
+  });
+
+  test('returns 404 for an unknown ticket with a status, category or priority body', async ({
     adminRequest,
   }) => {
-    for (const body of [{ status: 'resolved' }, { category: 'refund_request' }]) {
+    for (const body of [
+      { status: 'resolved' },
+      { category: 'refund_request' },
+      { priority: 'low' },
+    ]) {
       const res = await patchTicket(adminRequest, 2147483647, body);
       expect(res.status(), `PATCH ${JSON.stringify(body)}`).toBe(404);
       expect(await res.json()).toEqual({ error: 'Ticket not found' });
@@ -940,7 +1028,7 @@ test.describe('Ticket status and category API', () => {
   });
 });
 
-test.describe('Ticket list filters by status and category', () => {
+test.describe('Ticket list filters by status, category and priority', () => {
   test('?status= follows a status change', async ({ request, adminRequest }) => {
     const thread = await createThread(request, 'filter-status');
     const q = thread.sender.email;
@@ -980,6 +1068,23 @@ test.describe('Ticket list filters by status and category', () => {
     ).toEqual([]);
   });
 
+  test('?priority= matches a set priority; "none" no longer does', async ({
+    request,
+    adminRequest,
+  }) => {
+    const thread = await createThread(request, 'filter-priority');
+    const q = thread.sender.email;
+
+    expect(await listedIds(adminRequest, { priority: 'none', q })).toEqual([thread.ticketId]);
+    expect(await listedIds(adminRequest, { priority: 'high', q })).toEqual([]);
+
+    await updateTicket(adminRequest, thread.ticketId, { priority: 'high' });
+
+    expect(await listedIds(adminRequest, { priority: 'high', q })).toEqual([thread.ticketId]);
+    expect(await listedIds(adminRequest, { priority: 'low', q })).toEqual([]);
+    expect(await listedIds(adminRequest, { priority: 'none', q })).toEqual([]);
+  });
+
   test('the Status filter on /tickets finds a resolved ticket', async ({
     request,
     adminRequest,
@@ -1007,7 +1112,7 @@ test.describe('Ticket list filters by status and category', () => {
   });
 });
 
-test.describe('Ticket status and category on the detail page', () => {
+test.describe('Ticket status, category and priority on the detail page', () => {
   test('agent resolves an open ticket, then reopens it', async ({ request, page }) => {
     const thread = await createThread(request, 'status-ui');
 
@@ -1071,6 +1176,27 @@ test.describe('Ticket status and category on the detail page', () => {
 
     await page.goto(`/tickets${qs({ q: thread.sender.email })}`);
     await expect(ticketRow(page, thread).getByRole('cell').nth(5)).toHaveText('Refund request');
+  });
+
+  test('agent sets the priority from "Not set" to High; it persists after reload', async ({
+    request,
+    page,
+  }) => {
+    const thread = await createThread(request, 'priority-ui');
+
+    await loginAs(page, agent);
+    await page.goto(`/tickets/${thread.ticketId}`);
+    await expect(prioritySelect(page)).toContainText('Not set');
+
+    await chooseOption(page, prioritySelect(page), 'High');
+    await expect(prioritySelect(page)).toContainText('High');
+    await expect(prioritySelect(page)).not.toContainText('Not set');
+
+    await page.reload();
+    await expect(prioritySelect(page)).toContainText('High');
+
+    await page.goto(`/tickets${qs({ q: thread.sender.email })}`);
+    await expect(ticketRow(page, thread).getByRole('cell').nth(4)).toHaveText('High');
   });
 
   test('announces saving while the status change is in flight', async ({
@@ -1147,5 +1273,31 @@ test.describe('Ticket status and category on the detail page', () => {
     await expect(statusSelect(page)).toContainText('Open');
     await expect(statusBadge(page, thread.ticketId)).toHaveText('Open');
     expect((await fetchTicket(adminRequest, thread.ticketId)).status).toBe('open');
+  });
+
+  test('a failed priority change shows an error and keeps "Not set"', async ({
+    request,
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const thread = await createThread(request, 'priority-error');
+    await page.route(`**/api/tickets/${thread.ticketId}`, async (route) => {
+      if (route.request().method() === 'PATCH') {
+        await route.fulfill({ status: 500, json: { error: 'Server unavailable' } });
+      } else {
+        await route.continue();
+      }
+    });
+
+    await page.goto(`/tickets/${thread.ticketId}`);
+    await chooseOption(page, prioritySelect(page), 'Low');
+
+    await expect(
+      page
+        .getByRole('alert')
+        .filter({ hasText: 'Could not change the priority: Server unavailable' }),
+    ).toBeVisible();
+    await expect(prioritySelect(page)).toContainText('Not set');
+    expect((await fetchTicket(adminRequest, thread.ticketId)).priority).toBeNull();
   });
 });

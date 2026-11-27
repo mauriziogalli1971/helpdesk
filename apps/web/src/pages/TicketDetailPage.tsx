@@ -9,6 +9,7 @@ import { useSession } from '@/lib/auth-client';
 import {
   CATEGORIES,
   MessageDirection,
+  PRIORITIES,
   TICKET_STATUSES,
   type TicketDetail,
   type TicketMessage,
@@ -81,9 +82,11 @@ export function TicketDetailPage() {
 const ASSIGNEE_SELECT_ID = 'ticket-assignee';
 const STATUS_SELECT_ID = 'ticket-status';
 const CATEGORY_SELECT_ID = 'ticket-category';
+const PRIORITY_SELECT_ID = 'ticket-priority';
 
 const statusItems = TICKET_STATUSES.map((value) => ({ value, label: statusLabel[value] }));
 const categoryItems = CATEGORIES.map((value) => ({ value, label: categoryLabel[value] }));
+const priorityItems = PRIORITIES.map((value) => ({ value, label: priorityLabel[value] }));
 
 function TicketView({ ticket }: { ticket: TicketDetail }) {
   const { data: session } = useSession();
@@ -118,7 +121,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
         <aside aria-labelledby="details-heading">
           <Card>
             <CardHeader>
-              <h2 id="details-heading" className="font-medium">
+              <h2 id="details-heading" className="text-lg font-medium">
                 Details
               </h2>
             </CardHeader>
@@ -133,8 +136,14 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
                     noun="status"
                   />
                 </Detail>
-                <Detail term="Priority">
-                  {ticket.priority ? priorityLabel[ticket.priority] : <NotSet />}
+                <Detail term="Priority" labelFor={PRIORITY_SELECT_ID}>
+                  <TicketFieldSelect
+                    id={PRIORITY_SELECT_ID}
+                    ticket={ticket}
+                    field="priority"
+                    items={priorityItems}
+                    noun="priority"
+                  />
                 </Detail>
                 <Detail term="Category" labelFor={CATEGORY_SELECT_ID}>
                   <TicketFieldSelect
@@ -228,10 +237,6 @@ function DateTime({ iso, className }: { iso: string; className?: string }) {
       {formatDateTime(iso)}
     </time>
   );
-}
-
-function NotSet() {
-  return <span className="text-muted-foreground">Not set</span>;
 }
 
 /** Shaped like the loaded page: title, a couple of messages, the details card. */
