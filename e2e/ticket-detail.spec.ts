@@ -3,6 +3,7 @@ import type {
   GetTicketResponse,
   InboundWebhookResponse,
   ListAssigneesResponse,
+  ListTicketsResponse,
   UpdateTicketResponse,
 } from '@ticket/shared';
 import type { APIRequestContext, Locator, Page, PlaywrightWorkerArgs } from '@playwright/test';
@@ -21,12 +22,13 @@ import { POSTMARK_WEBHOOK_PASSWORD, POSTMARK_WEBHOOK_USER } from './webhook-cred
 // Ticket detail: `GET /api/tickets/:id` and the /tickets/:id page (opened from a list row or
 // the subject link, back link back to the filtered list, not-found states), plus manual
 // assignment: `PATCH /api/tickets/:id`, `GET /api/assignees` and the "Assignee" select /
-// "Assign to me" on the page.
+// "Assign to me" on the page; and status / category editing (same PATCH, `resolvedAt` rules,
+// the "Status" / "Category" selects, the list's status / category filters).
 // The DB is reset once per run and shared with other specs: every test creates its own ticket
 // through the Postmark webhook (unique sender, unique ids) and scopes list lookups with `?q=`.
 // Users created here are unique per test and are the only ones deleted (never the seeded ones).
-// Not covered yet: priority/category/resolved values and outbound ("Agent") messages —
-// nothing can set them yet (AI triage and replies come later).
+// Not covered yet: priority values and outbound ("Agent") messages — nothing can set them yet
+// (AI triage and replies come later).
 
 const WEBHOOK_PATH = '/api/webhooks/postmark';
 
@@ -161,29 +163,43 @@ function ticketRow(page: Page, thread: Thread) {
     .filter({ hasText: thread.sender.email });
 }
 
-/** The value (`dd`) of a term in the "Details" list. */
-function detail(page: Page, term: string): Locator {
+/** A term (`dt`) of the "Details" list; some terms are the `Label` of a select. */
+function detailTerm(page: Page, term: string): Locator {
   return page
     .getByRole('complementary', { name: 'Details' })
-    .getByText(term, { exact: true })
-    .locator('xpath=following-sibling::dd[1]');
+    .locator('dt')
+    .filter({ hasText: new RegExp(`^${term}$`) });
 }
+
+/** The value (`dd`) of a term in the "Details" list. */
+function detail(page: Page, term: string): Locator {
+  return detailTerm(page, term).locator('xpath=following-sibling::dd[1]');
+}
+
+/** The status badge in the page header, next to `#id`. */
+const statusBadge = (page: Page, ticketId: number) =>
+  page.getByText(`#${ticketId}`, { exact: true }).locator('xpath=following-sibling::*[1]');
 
 const messageItems = (page: Page) =>
   page.getByRole('region', { name: 'Messages' }).getByRole('listitem');
 
-/** The "Assignee" select in the Details panel (its text includes Base UI's hidden ▼). */
+// Selects in the Details panel (their text includes Base UI's hidden ▼: use toContainText).
 const assigneeSelect = (page: Page) => page.getByRole('combobox', { name: 'Assignee' });
+const statusSelect = (page: Page) => page.getByRole('combobox', { name: 'Status' });
+const categorySelect = (page: Page) => page.getByRole('combobox', { name: 'Category' });
 
 const assignToMeButton = (page: Page) => page.getByRole('button', { name: 'Assign to me' });
 
-/** Opens the assignee select (once the assignees have loaded) and picks `option`. */
-async function chooseAssignee(page: Page, option: string | RegExp) {
-  const select = assigneeSelect(page);
+/** Opens a Base UI select (once it's enabled) and picks `option`. */
+async function chooseOption(page: Page, select: Locator, option: string | RegExp) {
   await expect(select).not.toHaveAttribute('data-disabled');
   await select.click();
   await page.getByRole('option', { name: option, exact: true }).click();
 }
+
+/** Opens the assignee select (once the assignees have loaded) and picks `option`. */
+const chooseAssignee = (page: Page, option: string | RegExp) =>
+  chooseOption(page, assigneeSelect(page), option);
 
 /** The seeded users' names (apps/api/prisma/seed.ts); never rename or delete them. */
 const SEEDED_AGENT_NAME = 'Agent';
@@ -207,11 +223,22 @@ async function seededUserId(request: APIRequestContext, email: string) {
 const patchTicket = (request: APIRequestContext, id: number | string, body: unknown) =>
   request.patch(`/api/tickets/${id}`, { data: body });
 
-/** Assigns (or unassigns with `null`) through the API; expects 200. */
-async function assign(request: APIRequestContext, id: number, assigneeId: string | null) {
-  const res = await patchTicket(request, id, { assigneeId });
-  expect(res.status(), `assign #${id}: ${await res.text()}`).toBe(200);
+/** `PATCH /api/tickets/:id` with a valid `body`; expects 200 and returns the ticket. */
+async function updateTicket(request: APIRequestContext, id: number, body: unknown) {
+  const res = await patchTicket(request, id, body);
+  expect(res.status(), `PATCH #${id} ${JSON.stringify(body)}: ${await res.text()}`).toBe(200);
   return ((await res.json()) as UpdateTicketResponse).ticket;
+}
+
+/** Assigns (or unassigns with `null`) through the API; expects 200. */
+const assign = (request: APIRequestContext, id: number, assigneeId: string | null) =>
+  updateTicket(request, id, { assigneeId });
+
+/** Ids of the tickets `GET /api/tickets` returns for `params` (scope it with `q`); expects 200. */
+async function listedIds(request: APIRequestContext, params: Record<string, string>) {
+  const res = await request.get(`/api/tickets${qs(params)}`);
+  expect(res.status(), `GET /api/tickets${qs(params)}`).toBe(200);
+  return ((await res.json()) as ListTicketsResponse).tickets.map((t) => t.id);
 }
 
 let userCounter = 0;
@@ -267,18 +294,17 @@ async function expectThreadShown(page: Page, thread: Thread) {
     await expect(item.getByText(firstLine)).toHaveJSProperty('innerText', body);
   }
 
-  await expect(detail(page, 'Status')).toHaveText('Open');
+  await expect(statusBadge(page, thread.ticketId)).toHaveText('Open');
+  await expect(statusSelect(page)).toContainText('Open');
   await expect(detail(page, 'Priority')).toHaveText('Not set');
-  await expect(detail(page, 'Category')).toHaveText('Not set');
+  await expect(categorySelect(page)).toContainText('Not set');
   await expect(assigneeSelect(page)).toContainText('Unassigned');
   await expect(detail(page, 'Student')).toContainText(thread.sender.name);
   await expect(detail(page, 'Student')).toContainText(thread.sender.email);
   await expect(detail(page, 'Created').locator('time')).toHaveAttribute('datetime', ISO_DATE);
   await expect(detail(page, 'Last activity').locator('time')).toHaveAttribute('datetime', ISO_DATE);
   // Never resolved, so no "Resolved" entry.
-  await expect(
-    page.getByRole('complementary', { name: 'Details' }).getByText('Resolved', { exact: true }),
-  ).toHaveCount(0);
+  await expect(detailTerm(page, 'Resolved')).toHaveCount(0);
 }
 
 test.describe('Ticket detail API', () => {
@@ -598,18 +624,29 @@ test.describe('Ticket assignment API', () => {
   }) => {
     const thread = await createThread(request, 'patch-invalid');
     const agentId = await seededUserId(adminRequest, agent.email);
+    const before = await fetchTicket(adminRequest, thread.ticketId);
 
     for (const body of [
       {},
       { assigneeId: '' },
       { assigneeId: '   ' },
       { assigneeId: 5 },
-      { assigneeId: agentId, status: 'closed' },
+      { status: 'pending' },
+      { status: 'Resolved' },
+      { status: null },
+      { category: null },
+      { category: 'billing' },
+      { priority: 'high' },
+      // Strict: one unknown key rejects the whole body, valid fields included.
+      { assigneeId: agentId, status: 'closed', priority: 'high' },
     ]) {
       const res = await patchTicket(adminRequest, thread.ticketId, body);
       expect(res.status(), `PATCH ${JSON.stringify(body)}`).toBe(400);
     }
-    expect((await fetchTicket(adminRequest, thread.ticketId)).assignee).toBeNull();
+
+    const after = await fetchTicket(adminRequest, thread.ticketId);
+    expect(after).toMatchObject({ status: 'open', category: null, assignee: null });
+    expect(after).toEqual(before);
   });
 
   test('rejects an id that is not a positive 32-bit integer with 400', async ({ adminRequest }) => {
@@ -766,5 +803,349 @@ test.describe('Ticket assignment on the detail page', () => {
       'aria-disabled',
       'true',
     );
+  });
+});
+
+test.describe('Ticket status and category API', () => {
+  test('PATCH with a status or category body requires a session', async ({ request }) => {
+    for (const data of [{ status: 'resolved' }, { category: 'refund_request' }]) {
+      const res = await request.patch('/api/tickets/1', { data, headers: ORIGIN_HEADER });
+      expect(res.status(), `PATCH ${JSON.stringify(data)}`).toBe(401);
+    }
+  });
+
+  test('resolving sets resolvedAt, staying resolved or closing keeps it, reopening clears it', async ({
+    request,
+    adminRequest,
+  }) => {
+    const thread = await createThread(request, 'status-resolved-at');
+    const before = await fetchTicket(adminRequest, thread.ticketId);
+    expect(before).toMatchObject({ status: 'open', resolvedAt: null });
+
+    const start = Date.now();
+    const resolved = await updateTicket(adminRequest, thread.ticketId, { status: 'resolved' });
+    expect(resolved).toEqual({
+      ...before,
+      status: 'resolved',
+      resolvedAt: expect.stringMatching(ISO_DATE),
+      updatedAt: expect.stringMatching(ISO_DATE),
+    });
+    const resolvedAt = resolved.resolvedAt ?? '';
+    expect(Date.parse(resolvedAt)).toBeGreaterThanOrEqual(start);
+    expect(Date.parse(resolvedAt)).toBeLessThanOrEqual(Date.now());
+    expect(await fetchTicket(adminRequest, thread.ticketId)).toEqual(resolved);
+
+    // Resolved again: the auto-close clock doesn't restart.
+    const again = await updateTicket(adminRequest, thread.ticketId, { status: 'resolved' });
+    expect(again).toMatchObject({ status: 'resolved', resolvedAt });
+
+    const closed = await updateTicket(adminRequest, thread.ticketId, { status: 'closed' });
+    expect(closed).toMatchObject({ status: 'closed', resolvedAt });
+
+    const reopened = await updateTicket(adminRequest, thread.ticketId, { status: 'open' });
+    expect(reopened).toMatchObject({ status: 'open', resolvedAt: null });
+    expect(await fetchTicket(adminRequest, thread.ticketId)).toMatchObject({
+      status: 'open',
+      resolvedAt: null,
+      // Status changes aren't message activity.
+      lastMessageAt: before.lastMessageAt,
+    });
+  });
+
+  test('closing a ticket that was never resolved leaves resolvedAt null', async ({
+    request,
+    adminRequest,
+  }) => {
+    const thread = await createThread(request, 'status-close-open');
+
+    const closed = await updateTicket(adminRequest, thread.ticketId, { status: 'closed' });
+
+    expect(closed).toMatchObject({ status: 'closed', resolvedAt: null });
+  });
+
+  test('a category change persists and touches nothing else', async ({ request, adminRequest }) => {
+    const thread = await createThread(request, 'category-patch');
+    const before = await fetchTicket(adminRequest, thread.ticketId);
+
+    const updated = await updateTicket(adminRequest, thread.ticketId, {
+      category: 'technical_question',
+    });
+
+    expect(updated).toEqual({
+      ...before,
+      category: 'technical_question',
+      updatedAt: expect.stringMatching(ISO_DATE),
+    });
+    expect(await fetchTicket(adminRequest, thread.ticketId)).toEqual(updated);
+
+    const changed = await updateTicket(adminRequest, thread.ticketId, {
+      category: 'refund_request',
+    });
+    expect(changed.category).toBe('refund_request');
+    expect((await fetchTicket(adminRequest, thread.ticketId)).category).toBe('refund_request');
+  });
+
+  test('one body can change assignee, status and category together', async ({
+    request,
+    adminRequest,
+  }) => {
+    const thread = await createThread(request, 'patch-combined');
+    const agentId = await seededUserId(adminRequest, agent.email);
+
+    const ticket = await updateTicket(adminRequest, thread.ticketId, {
+      assigneeId: agentId,
+      status: 'resolved',
+      category: 'general_question',
+    });
+
+    expect(ticket).toMatchObject({
+      assignee: { id: agentId, name: SEEDED_AGENT_NAME },
+      status: 'resolved',
+      category: 'general_question',
+      resolvedAt: expect.stringMatching(ISO_DATE),
+    });
+    expect(await fetchTicket(adminRequest, thread.ticketId)).toEqual(ticket);
+  });
+
+  test('agents can change status and category', async ({ request, adminRequest, playwright }) => {
+    const thread = await createThread(request, 'status-agent');
+    const before = await fetchTicket(adminRequest, thread.ticketId);
+    const agentRequest = await newAgentRequest(playwright);
+    try {
+      const resolved = await updateTicket(agentRequest, thread.ticketId, { status: 'resolved' });
+      expect(resolved).toMatchObject({ status: 'resolved', resolvedAt: expect.any(String) });
+
+      const categorised = await updateTicket(agentRequest, thread.ticketId, {
+        category: 'refund_request',
+      });
+      expect(categorised).toMatchObject({ status: 'resolved', category: 'refund_request' });
+    } finally {
+      await agentRequest.dispose();
+    }
+    expect(await fetchTicket(adminRequest, thread.ticketId)).toMatchObject({
+      status: 'resolved',
+      category: 'refund_request',
+      lastMessageAt: before.lastMessageAt,
+    });
+  });
+
+  test('returns 404 for an unknown ticket with a status or category body', async ({
+    adminRequest,
+  }) => {
+    for (const body of [{ status: 'resolved' }, { category: 'refund_request' }]) {
+      const res = await patchTicket(adminRequest, 2147483647, body);
+      expect(res.status(), `PATCH ${JSON.stringify(body)}`).toBe(404);
+      expect(await res.json()).toEqual({ error: 'Ticket not found' });
+    }
+  });
+});
+
+test.describe('Ticket list filters by status and category', () => {
+  test('?status= follows a status change', async ({ request, adminRequest }) => {
+    const thread = await createThread(request, 'filter-status');
+    const q = thread.sender.email;
+
+    expect(await listedIds(adminRequest, { status: 'open', q })).toEqual([thread.ticketId]);
+    expect(await listedIds(adminRequest, { status: 'resolved', q })).toEqual([]);
+
+    await updateTicket(adminRequest, thread.ticketId, { status: 'resolved' });
+
+    expect(await listedIds(adminRequest, { status: 'resolved', q })).toEqual([thread.ticketId]);
+    expect(await listedIds(adminRequest, { status: 'open', q })).toEqual([]);
+    expect(await listedIds(adminRequest, { status: 'closed', q })).toEqual([]);
+  });
+
+  test('?category= matches a set category; "none" no longer does', async ({
+    request,
+    adminRequest,
+  }) => {
+    const thread = await createThread(request, 'filter-category');
+    const q = thread.sender.email;
+
+    expect(await listedIds(adminRequest, { category: 'none', q })).toEqual([thread.ticketId]);
+
+    await updateTicket(adminRequest, thread.ticketId, { category: 'refund_request' });
+
+    expect(await listedIds(adminRequest, { category: 'refund_request', q })).toEqual([
+      thread.ticketId,
+    ]);
+    expect(await listedIds(adminRequest, { category: 'general_question', q })).toEqual([]);
+    expect(await listedIds(adminRequest, { category: 'none', q })).toEqual([]);
+    // AND-ed with the status filter.
+    expect(
+      await listedIds(adminRequest, { category: 'refund_request', status: 'open', q }),
+    ).toEqual([thread.ticketId]);
+    expect(
+      await listedIds(adminRequest, { category: 'refund_request', status: 'closed', q }),
+    ).toEqual([]);
+  });
+
+  test('the Status filter on /tickets finds a resolved ticket', async ({
+    request,
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const thread = await createThread(request, 'filter-status-ui');
+    await updateTicket(adminRequest, thread.ticketId, { status: 'resolved' });
+    const q = thread.sender.email;
+    const filters = page.getByRole('search', { name: 'Filter tickets' });
+    const statusFilter = filters.getByRole('combobox', { name: 'Status' });
+
+    await page.goto(`/tickets${qs({ q })}`);
+    await expect(ticketRow(page, thread)).toHaveCount(1);
+
+    await chooseOption(page, statusFilter, 'Resolved');
+    await expectTicketsUrl(page, { q, status: 'resolved' });
+    const row = ticketRow(page, thread);
+    await expect(row).toHaveCount(1);
+    await expect(row.getByRole('cell').nth(3)).toHaveText('Resolved');
+
+    await chooseOption(page, statusFilter, 'Open');
+    await expectTicketsUrl(page, { q, status: 'open' });
+    await expect(page.getByText('No tickets match your filters.')).toBeVisible();
+    await expect(ticketRow(page, thread)).toHaveCount(0);
+  });
+});
+
+test.describe('Ticket status and category on the detail page', () => {
+  test('agent resolves an open ticket, then reopens it', async ({ request, page }) => {
+    const thread = await createThread(request, 'status-ui');
+
+    await loginAs(page, agent);
+    await page.goto(`/tickets/${thread.ticketId}`);
+    await expect(statusSelect(page)).toContainText('Open');
+    await expect(detailTerm(page, 'Resolved')).toHaveCount(0);
+
+    await chooseOption(page, statusSelect(page), 'Resolved');
+    await expect(statusSelect(page)).toContainText('Resolved');
+    await expect(statusBadge(page, thread.ticketId)).toHaveText('Resolved');
+    await expect(detail(page, 'Resolved').locator('time')).toHaveAttribute('datetime', ISO_DATE);
+
+    await page.reload();
+    await expect(statusSelect(page)).toContainText('Resolved');
+    await expect(statusBadge(page, thread.ticketId)).toHaveText('Resolved');
+    await expect(detail(page, 'Resolved').locator('time')).toHaveAttribute('datetime', ISO_DATE);
+
+    await chooseOption(page, statusSelect(page), 'Open');
+    await expect(statusSelect(page)).toContainText('Open');
+    await expect(statusBadge(page, thread.ticketId)).toHaveText('Open');
+    await expect(detailTerm(page, 'Resolved')).toHaveCount(0);
+  });
+
+  test('closing a resolved ticket keeps its Resolved date', async ({
+    request,
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const thread = await createThread(request, 'status-ui-close');
+    const { resolvedAt } = await updateTicket(adminRequest, thread.ticketId, {
+      status: 'resolved',
+    });
+
+    await page.goto(`/tickets/${thread.ticketId}`);
+    await chooseOption(page, statusSelect(page), 'Closed');
+
+    await expect(statusBadge(page, thread.ticketId)).toHaveText('Closed');
+    await expect(detail(page, 'Resolved').locator('time')).toHaveAttribute(
+      'datetime',
+      resolvedAt ?? '',
+    );
+  });
+
+  test('agent sets the category from "Not set"; it persists after reload', async ({
+    request,
+    page,
+  }) => {
+    const thread = await createThread(request, 'category-ui');
+
+    await loginAs(page, agent);
+    await page.goto(`/tickets/${thread.ticketId}`);
+    await expect(categorySelect(page)).toContainText('Not set');
+
+    await chooseOption(page, categorySelect(page), 'Refund request');
+    await expect(categorySelect(page)).toContainText('Refund request');
+    await expect(categorySelect(page)).not.toContainText('Not set');
+
+    await page.reload();
+    await expect(categorySelect(page)).toContainText('Refund request');
+
+    await page.goto(`/tickets${qs({ q: thread.sender.email })}`);
+    await expect(ticketRow(page, thread).getByRole('cell').nth(5)).toHaveText('Refund request');
+  });
+
+  test('announces saving while the status change is in flight', async ({
+    request,
+    adminPage: page,
+  }) => {
+    const thread = await createThread(request, 'status-saving');
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    await page.route(`**/api/tickets/${thread.ticketId}`, async (route) => {
+      if (route.request().method() === 'PATCH') await released;
+      await route.continue();
+    });
+
+    await page.goto(`/tickets/${thread.ticketId}`);
+    await chooseOption(page, statusSelect(page), 'Resolved');
+
+    const saving = page.getByRole('status').filter({ hasText: 'Saving status…' });
+    await expect(saving).toBeAttached();
+    // The select keeps the server's value until the PATCH answers.
+    await expect(statusSelect(page)).toContainText('Open');
+    await expect(statusSelect(page)).toHaveAttribute('data-disabled');
+
+    release();
+    await expect(statusSelect(page)).toContainText('Resolved');
+    await expect(saving).toHaveCount(0);
+  });
+
+  test('announces saving while the category change is in flight', async ({
+    request,
+    adminPage: page,
+  }) => {
+    const thread = await createThread(request, 'category-saving');
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    await page.route(`**/api/tickets/${thread.ticketId}`, async (route) => {
+      if (route.request().method() === 'PATCH') await released;
+      await route.continue();
+    });
+
+    await page.goto(`/tickets/${thread.ticketId}`);
+    await chooseOption(page, categorySelect(page), 'General question');
+
+    const saving = page.getByRole('status').filter({ hasText: 'Saving category…' });
+    await expect(saving).toBeAttached();
+
+    release();
+    await expect(categorySelect(page)).toContainText('General question');
+    await expect(saving).toHaveCount(0);
+  });
+
+  test('a failed status change shows an error and keeps the old status', async ({
+    request,
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const thread = await createThread(request, 'status-error');
+    await page.route(`**/api/tickets/${thread.ticketId}`, async (route) => {
+      if (route.request().method() === 'PATCH') {
+        await route.fulfill({ status: 500, json: { error: 'Server unavailable' } });
+      } else {
+        await route.continue();
+      }
+    });
+
+    await page.goto(`/tickets/${thread.ticketId}`);
+    await chooseOption(page, statusSelect(page), 'Closed');
+
+    await expect(
+      page
+        .getByRole('alert')
+        .filter({ hasText: 'Could not change the status: Server unavailable' }),
+    ).toBeVisible();
+    await expect(statusSelect(page)).toContainText('Open');
+    await expect(statusBadge(page, thread.ticketId)).toHaveText('Open');
+    expect((await fetchTicket(adminRequest, thread.ticketId)).status).toBe('open');
   });
 });

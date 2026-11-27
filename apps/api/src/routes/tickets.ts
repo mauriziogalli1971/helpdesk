@@ -29,7 +29,7 @@ ticketsRouter.get('/:id', async (req, res) => {
   res.json(body);
 });
 
-/** Assigns / unassigns (see `updateTicketSchema`); admins and agents alike. */
+/** Changes assignee / status / category (see `updateTicketSchema`); admins and agents alike. */
 ticketsRouter.patch('/:id', async (req, res) => {
   const { id } = ticketIdParamSchema.parse(req.params);
   const input = updateTicketSchema.parse(req.body);

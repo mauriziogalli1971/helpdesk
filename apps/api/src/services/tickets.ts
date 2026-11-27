@@ -8,13 +8,14 @@ import {
   type SortOrder,
   type TicketSortColumn,
   type TicketDetail,
-  type TicketStatus,
+  TicketStatus,
   type TicketSummary,
   type UpdateTicketInput,
 } from '@ticket/shared';
 import { prisma } from '../db/prisma.js';
 import { HttpError } from '../errors.js';
 import { Prisma } from '../generated/prisma/client.js';
+import { Category as PrismaCategory, Status } from '../generated/prisma/enums.js';
 
 /**
  * ORDER BY expression per sort column, for `ticket t LEFT JOIN "user" u`.
@@ -209,22 +210,45 @@ const isRecordNotFound = (err: unknown) =>
   typeof err === 'object' && err !== null && 'code' in err && err.code === 'P2025';
 
 /**
- * Changes a ticket (for now: its assignee; `null` unassigns) and returns it like `getTicket`.
- * The assignee must be an active user (agent or admin) → else 400. Unknown ticket → 404.
- * Assignment isn't message activity, so `lastMessageAt` stays.
+ * Applies a `PATCH /api/tickets/:id` body (only the fields present) and returns the ticket
+ * like `getTicket`. The assignee must be an active user (agent or admin) → else 400; unknown
+ * ticket → 404. Status changes maintain `resolvedAt` (the start of the auto-close clock): set
+ * when the ticket becomes resolved, kept while it stays resolved or is closed, cleared when
+ * it's reopened. Editing isn't message activity, so `lastMessageAt` stays.
  */
 export async function updateTicket(id: number, input: UpdateTicketInput): Promise<TicketDetail> {
-  const { assigneeId } = input;
-  if (assigneeId !== null) {
-    const assignee = await prisma.user.findUnique({
-      where: { id: assigneeId },
-      select: { deletedAt: true },
-    });
-    if (!assignee || assignee.deletedAt) throw new HttpError(400, 'Assignee not found');
+  const { assigneeId, status, category } = input;
+  const data: Prisma.TicketUncheckedUpdateInput = {};
+
+  if (assigneeId !== undefined) {
+    if (assigneeId !== null) {
+      const assignee = await prisma.user.findUnique({
+        where: { id: assigneeId },
+        select: { deletedAt: true },
+      });
+      if (!assignee || assignee.deletedAt) throw new HttpError(400, 'Assignee not found');
+    }
+    data.assigneeId = assigneeId;
   }
+  if (status !== undefined) data.status = status as Status;
+  if (category !== undefined) data.category = category as PrismaCategory;
 
   try {
-    await prisma.ticket.update({ where: { id }, data: { assigneeId }, select: { id: true } });
+    await prisma.$transaction(async (tx) => {
+      if (status !== undefined) {
+        // Lock the row so `resolvedAt` is decided from the status this write replaces — a
+        // concurrent reopen can't slip in between and leave a resolved ticket without it.
+        const [current] = await tx.$queryRaw<{ status: Status }[]>`
+          SELECT "status" FROM "ticket" WHERE "id" = ${id} FOR UPDATE`;
+        if (!current) throw new HttpError(404, 'Ticket not found');
+        if (status === TicketStatus.Resolved && current.status !== Status.resolved) {
+          data.resolvedAt = new Date();
+        } else if (status === TicketStatus.Open) {
+          data.resolvedAt = null;
+        }
+      }
+      await tx.ticket.update({ where: { id }, data, select: { id: true } });
+    });
   } catch (err) {
     if (isRecordNotFound(err)) throw new HttpError(404, 'Ticket not found');
     throw err;

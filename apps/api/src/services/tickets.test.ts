@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  Category,
   listTicketsQuerySchema,
+  TicketStatus,
   ticketIdParamSchema,
   TICKET_SORT_COLUMNS,
   updateTicketSchema,
@@ -9,17 +11,23 @@ import { HttpError } from '../errors.js';
 
 // The service imports the Prisma client, which needs DATABASE_URL; `getTicket` and
 // `updateTicket` "query" through these stubs.
-const { findUnique, ticketUpdate, userFindUnique } = vi.hoisted(() => ({
+const { findUnique, lockStatus, ticketUpdate, userFindUnique } = vi.hoisted(() => ({
   findUnique: vi.fn(),
+  /** `tx.$queryRaw` — the `SELECT status … FOR UPDATE` in `updateTicket`. */
+  lockStatus: vi.fn(),
   ticketUpdate: vi.fn(),
   userFindUnique: vi.fn(),
 }));
-vi.mock('../db/prisma.js', () => ({
-  prisma: {
-    ticket: { findUnique, update: ticketUpdate },
-    user: { findUnique: userFindUnique },
-  },
-}));
+vi.mock('../db/prisma.js', () => {
+  const tx = { $queryRaw: lockStatus, ticket: { update: ticketUpdate } };
+  return {
+    prisma: {
+      ticket: { findUnique, update: ticketUpdate },
+      user: { findUnique: userFindUnique },
+      $transaction: (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
+    },
+  };
+});
 
 const {
   DIRECTION,
@@ -412,17 +420,133 @@ describe('updateTicket', () => {
   });
 });
 
+describe('updateTicket status and category', () => {
+  const NOW = new Date('2026-11-27T12:00:00Z');
+  const detailRow = {
+    id: 7,
+    subject: 'Cannot log in',
+    status: 'resolved',
+    category: 'refund_request',
+    priority: null,
+    studentName: 'Stu Dent',
+    studentEmail: 'stu@example.com',
+    createdAt: new Date('2026-11-20T09:00:00Z'),
+    lastMessageAt: new Date('2026-11-21T10:30:00Z'),
+    resolvedAt: NOW,
+    updatedAt: NOW,
+    assignee: null,
+    _count: { messages: 0 },
+    messages: [],
+  };
+
+  /** Runs `updateTicket` with the ticket currently in `currentStatus`; returns the update `data`. */
+  async function patchStatus(currentStatus: string, input: Parameters<typeof updateTicket>[1]) {
+    findUnique.mockReset();
+    ticketUpdate.mockReset();
+    lockStatus.mockReset();
+    lockStatus.mockResolvedValueOnce([{ status: currentStatus }]);
+    findUnique.mockResolvedValueOnce(detailRow); // getTicket
+    ticketUpdate.mockResolvedValueOnce({ id: 7 });
+    await updateTicket(7, input);
+    const [strings, ...values] = lockStatus.mock.lastCall as [TemplateStringsArray, ...unknown[]];
+    expect(strings.join('?').replace(/\s+/g, ' ').trim()).toBe(
+      'SELECT "status" FROM "ticket" WHERE "id" = ? FOR UPDATE',
+    );
+    expect(values).toEqual([7]);
+    return ticketUpdate.mock.lastCall?.[0].data as Record<string, unknown>;
+  }
+
+  it('sets resolvedAt when an open ticket becomes resolved', async () => {
+    vi.useFakeTimers({ now: NOW });
+    try {
+      const data = await patchStatus('open', { status: TicketStatus.Resolved });
+      expect(data).toEqual({ status: 'resolved', resolvedAt: NOW });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps resolvedAt when a resolved ticket is set to resolved again', async () => {
+    expect(await patchStatus('resolved', { status: TicketStatus.Resolved })).toEqual({
+      status: 'resolved',
+    });
+  });
+
+  it('clears resolvedAt when a ticket is reopened', async () => {
+    expect(await patchStatus('resolved', { status: TicketStatus.Open })).toEqual({
+      status: 'open',
+      resolvedAt: null,
+    });
+  });
+
+  it('keeps resolvedAt when a ticket is closed', async () => {
+    expect(await patchStatus('resolved', { status: TicketStatus.Closed })).toEqual({
+      status: 'closed',
+    });
+  });
+
+  it('changes the category without locking the status or looking up a user', async () => {
+    findUnique.mockReset();
+    lockStatus.mockClear();
+    userFindUnique.mockClear();
+    ticketUpdate.mockResolvedValueOnce({ id: 7 });
+    findUnique.mockResolvedValueOnce(detailRow);
+
+    const ticket = await updateTicket(7, { category: Category.RefundRequest });
+
+    expect(ticketUpdate.mock.lastCall?.[0].data).toEqual({ category: 'refund_request' });
+    expect(lockStatus).not.toHaveBeenCalled();
+    expect(userFindUnique).not.toHaveBeenCalled();
+    expect(ticket.category).toBe(Category.RefundRequest);
+  });
+
+  it('applies several fields in one update', async () => {
+    userFindUnique.mockResolvedValueOnce({ deletedAt: null });
+    const data = await patchStatus('open', {
+      assigneeId: 'u-1',
+      status: TicketStatus.Closed,
+      category: Category.GeneralQuestion,
+    });
+    expect(data).toEqual({ assigneeId: 'u-1', status: 'closed', category: 'general_question' });
+  });
+
+  it('returns 404 when the ticket is missing on the status read, without updating', async () => {
+    ticketUpdate.mockReset();
+    lockStatus.mockResolvedValueOnce([]);
+
+    const error = await updateTicket(7, { status: TicketStatus.Closed }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(HttpError);
+    expect(error).toMatchObject({ status: 404, message: 'Ticket not found' });
+    expect(ticketUpdate).not.toHaveBeenCalled();
+  });
+});
+
 describe('updateTicketSchema', () => {
   it('accepts a user id or null', () => {
     expect(updateTicketSchema.parse({ assigneeId: 'u-1' })).toEqual({ assigneeId: 'u-1' });
     expect(updateTicketSchema.parse({ assigneeId: null })).toEqual({ assigneeId: null });
   });
 
+  it('accepts each field alone or together', () => {
+    expect(updateTicketSchema.parse({ status: 'resolved' })).toEqual({ status: 'resolved' });
+    expect(updateTicketSchema.parse({ category: 'technical_question' })).toEqual({
+      category: 'technical_question',
+    });
+    const all = { assigneeId: null, status: 'closed', category: 'general_question' };
+    expect(updateTicketSchema.parse(all)).toEqual(all);
+  });
+
   it.each([
-    ['a missing assigneeId', {}],
+    ['an empty body', {}],
+    ['only undefined fields', { status: undefined }],
     ['a blank id', { assigneeId: '  ' }],
     ['a non-string id', { assigneeId: 5 }],
-    ['an unknown key', { assigneeId: null, status: 'closed' }],
+    ['an unknown key', { assigneeId: null, priority: 'high' }],
+    ['an unknown status', { status: 'pending' }],
+    ['an unknown category', { category: 'billing' }],
+    ['a null status', { status: null }],
+    ['a null category', { category: null }],
   ])('rejects %s', (_name, body) => {
     expect(updateTicketSchema.safeParse(body).success).toBe(false);
   });

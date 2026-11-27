@@ -2,10 +2,17 @@ import type { ReactNode } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { ArrowLeft } from 'lucide-react';
 import { AssigneeSelect } from '@/components/AssigneeSelect';
+import { TicketFieldSelect } from '@/components/TicketFieldSelect';
 import { TextLink } from '@/components/TextLink';
 import { Label } from '@/components/ui/label';
 import { useSession } from '@/lib/auth-client';
-import { MessageDirection, type TicketDetail, type TicketMessage } from '@ticket/shared';
+import {
+  CATEGORIES,
+  MessageDirection,
+  TICKET_STATUSES,
+  type TicketDetail,
+  type TicketMessage,
+} from '@ticket/shared';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -72,6 +79,11 @@ export function TicketDetailPage() {
 }
 
 const ASSIGNEE_SELECT_ID = 'ticket-assignee';
+const STATUS_SELECT_ID = 'ticket-status';
+const CATEGORY_SELECT_ID = 'ticket-category';
+
+const statusItems = TICKET_STATUSES.map((value) => ({ value, label: statusLabel[value] }));
+const categoryItems = CATEGORIES.map((value) => ({ value, label: categoryLabel[value] }));
 
 function TicketView({ ticket }: { ticket: TicketDetail }) {
   const { data: session } = useSession();
@@ -111,13 +123,27 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
               </h2>
             </CardHeader>
             <CardContent>
-              <dl className="grid gap-3 text-sm">
-                <Detail term="Status">{statusLabel[ticket.status]}</Detail>
+              <dl className="grid gap-4 text-sm">
+                <Detail term="Status" labelFor={STATUS_SELECT_ID}>
+                  <TicketFieldSelect
+                    id={STATUS_SELECT_ID}
+                    ticket={ticket}
+                    field="status"
+                    items={statusItems}
+                    noun="status"
+                  />
+                </Detail>
                 <Detail term="Priority">
                   {ticket.priority ? priorityLabel[ticket.priority] : <NotSet />}
                 </Detail>
-                <Detail term="Category">
-                  {ticket.category ? categoryLabel[ticket.category] : <NotSet />}
+                <Detail term="Category" labelFor={CATEGORY_SELECT_ID}>
+                  <TicketFieldSelect
+                    id={CATEGORY_SELECT_ID}
+                    ticket={ticket}
+                    field="category"
+                    items={categoryItems}
+                    noun="category"
+                  />
                 </Detail>
                 <Detail term="Assignee" labelFor={ASSIGNEE_SELECT_ID}>
                   <AssigneeSelect
@@ -180,7 +206,8 @@ function Detail({
   children: ReactNode;
 }) {
   return (
-    <div className="grid gap-0.5">
+    // A control needs more room under its label than plain text does.
+    <div className={cn('grid', labelFor ? 'gap-2' : 'gap-1')}>
       <dt className="text-muted-foreground">
         {labelFor ? (
           <Label htmlFor={labelFor} className="font-normal text-muted-foreground">

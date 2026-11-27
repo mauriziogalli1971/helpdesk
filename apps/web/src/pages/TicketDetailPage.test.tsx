@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes, useLocation, type InitialEntry } from 'react-router';
 import {
+  Category,
   MessageDirection,
   Priority,
   Role,
@@ -118,14 +119,17 @@ const patchBodies = (fetchMock: ReturnType<typeof serve>) =>
 
 const assigneeSelect = () => screen.getByRole('combobox', { name: 'Assignee' });
 
-/** Opens the assignee select and picks an option (Base UI needs focus + Enter in jsdom). */
-async function chooseAssignee(option: string) {
-  await waitFor(() => expect(assigneeSelect()).not.toHaveAttribute('data-disabled'));
-  fireEvent.click(assigneeSelect());
+/** Opens the select named `name` and picks an option (Base UI needs focus + Enter in jsdom). */
+async function choose(name: string, option: string) {
+  const select = () => screen.getByRole('combobox', { name });
+  await waitFor(() => expect(select()).not.toHaveAttribute('data-disabled'));
+  fireEvent.click(select());
   const item = await screen.findByRole('option', { name: option });
   item.focus();
   fireEvent.keyDown(item, { key: 'Enter' });
 }
+
+const chooseAssignee = (option: string) => choose('Assignee', option);
 
 describe('TicketDetailPage', () => {
   it('shows a skeleton and announces loading while the request is pending', () => {
@@ -147,9 +151,9 @@ describe('TicketDetailPage', () => {
     ).toBeInTheDocument();
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/tickets/7');
     expect(screen.getByText('#7')).toBeInTheDocument();
-    expect(detailValue('Status')).toHaveTextContent('Resolved');
+    expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('Resolved');
     expect(detailValue('Priority')).toHaveTextContent('High');
-    expect(detailValue('Category')).toHaveTextContent('Not set');
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent('Not set');
     expect(screen.getByRole('combobox', { name: 'Assignee' })).toHaveTextContent('Agent Smith');
     expect(detailValue('Student')).toHaveTextContent('Stu Dentstu@example.com');
     expect(within(detailValue('Created')).getByText(/./, { selector: 'time' })).toHaveAttribute(
@@ -338,5 +342,102 @@ describe('TicketDetailPage assignee', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Saving assignee…');
     expect(assigneeSelect()).toHaveAttribute('data-disabled');
     expect(screen.getByRole('button', { name: 'Assign to me' })).toBeDisabled();
+  });
+});
+
+describe('TicketDetailPage status and category', () => {
+  /** PATCH answers with the ticket carrying the sent fields (+ `resolvedAt` like the API). */
+  const echoPatch: Handler = (init) => {
+    const body = JSON.parse(String(init?.body)) as Partial<TicketDetail>;
+    const resolvedAt =
+      body.status === TicketStatus.Resolved
+        ? '2026-11-27T12:00:00.000Z'
+        : body.status === TicketStatus.Open
+          ? null
+          : ticket.resolvedAt;
+    return Response.json({ ticket: { ...ticket, ...body, resolvedAt } });
+  };
+
+  it('lists every status and category', async () => {
+    serveTicket();
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Status' }));
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual([
+      'Open',
+      'Resolved',
+      'Closed',
+    ]);
+  });
+
+  it('reopens a resolved ticket: badge, select and Resolved date follow the response', async () => {
+    const fetchMock = serveTicket(ticket, echoPatch);
+    renderPage();
+
+    await choose('Status', 'Open');
+
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('Open'),
+    );
+    expect(patchBodies(fetchMock)).toEqual([{ status: 'open' }]);
+    expect(screen.getByText('Open', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
+    expect(screen.queryByText('Resolved', { selector: 'dt' })).not.toBeInTheDocument();
+  });
+
+  it('resolves an open ticket and shows the Resolved date', async () => {
+    serveTicket({ ...ticket, status: TicketStatus.Open, resolvedAt: null }, echoPatch);
+    renderPage();
+
+    await choose('Status', 'Resolved');
+
+    const resolved = await screen.findByText('Resolved', { selector: 'dt' });
+    expect(
+      within(resolved.nextElementSibling as HTMLElement).getByText(/./, { selector: 'time' }),
+    ).toHaveAttribute('datetime', '2026-11-27T12:00:00.000Z');
+  });
+
+  it('sets the category of an unclassified ticket', async () => {
+    const fetchMock = serveTicket(ticket, echoPatch);
+    renderPage();
+
+    await choose('Category', 'Refund request');
+
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent(
+        'Refund request',
+      ),
+    );
+    expect(patchBodies(fetchMock)).toEqual([{ category: Category.RefundRequest }]);
+  });
+
+  it('does not save when the current value is picked again', async () => {
+    const fetchMock = serveTicket(ticket, echoPatch);
+    renderPage();
+
+    await choose('Status', 'Resolved');
+
+    expect(patchBodies(fetchMock)).toEqual([]);
+  });
+
+  it('keeps the old status and shows the error when saving fails', async () => {
+    serveTicket(ticket, () => Response.json({ error: 'Ticket not found' }, { status: 404 }));
+    renderPage();
+
+    await choose('Status', 'Closed');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not change the status: Ticket not found',
+    );
+    expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('Resolved');
+  });
+
+  it('disables the select while saving and announces it', async () => {
+    serveTicket(ticket, () => new Promise<Response>(() => {}));
+    renderPage();
+
+    await choose('Category', 'General question');
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Saving category…');
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveAttribute('data-disabled');
   });
 });
