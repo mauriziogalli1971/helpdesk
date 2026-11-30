@@ -18,10 +18,10 @@ export const categoryLabel: Record<Category, string> = {
   [Category.RefundRequest]: 'Refund request',
 };
 
-/** Badge variant per status (open stands out, closed recedes). */
+/** Badge variant per status: open red (needs action), resolved green, closed recedes. */
 export const statusVariant = {
-  [TicketStatus.Open]: 'default',
-  [TicketStatus.Resolved]: 'secondary',
+  [TicketStatus.Open]: 'destructive',
+  [TicketStatus.Resolved]: 'success',
   [TicketStatus.Closed]: 'outline',
 } as const satisfies Record<TicketStatus, string>;
 
