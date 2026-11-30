@@ -22,9 +22,10 @@ import { POSTMARK_WEBHOOK_PASSWORD, POSTMARK_WEBHOOK_USER } from './webhook-cred
 // allowed) and the /tickets/:id page opened by a real row click or the subject link (a ctrl/cmd
 // click doesn't open it; the back link restores the filtered list, also after a reload); manual
 // assignment and status / category / priority editing through `PATCH /api/tickets/:id` (agents
-// allowed, a soft-deleted assignee rejected, `resolvedAt` set / kept / cleared across requests),
-// the list's assignee / status / category / priority filters on real data, and the detail page's
-// selects persisting across reloads.
+// allowed, a soft-deleted assignee rejected, deleting a user unassigns their tickets of any
+// status, `resolvedAt` set / kept / cleared across requests), the list's assignee / status /
+// category / priority filters on real data, and the detail page's selects persisting across
+// reloads.
 // The DB is reset once per run and shared with other specs: every test creates its own ticket
 // through the Postmark webhook (unique sender, unique ids) and scopes list lookups with `?q=`.
 // Users created here are unique per test and are the only ones deleted (never the seeded ones).
@@ -648,32 +649,55 @@ test.describe('Ticket assignment on the detail page', () => {
     await expect(row.getByRole('cell').nth(6)).toHaveText('Unassigned');
   });
 
-  test('a deleted assignee is shown as "(deleted)" and cannot be picked again', async ({
+  test('deleting the assignee unassigns their tickets', async ({
     request,
     adminRequest,
     adminPage: page,
   }) => {
-    const thread = await createThread(request, 'assign-deleted');
-    const user = await createUser(adminRequest, 'assignee-later-deleted');
-    await assign(adminRequest, thread.ticketId, user.id);
+    const [open, closed, other] = await Promise.all([
+      createThread(request, 'unassign-on-delete'),
+      createThread(request, 'unassign-on-delete'),
+      createThread(request, 'unassign-on-delete'),
+    ]);
+    const user = await createUser(adminRequest, 'assignee-deleted');
+    const agentId = await seededUserId(adminRequest, agent.email);
+    await assign(adminRequest, open.ticketId, user.id);
+    await assign(adminRequest, closed.ticketId, user.id);
+    await updateTicket(adminRequest, closed.ticketId, { status: 'closed' });
+    await assign(adminRequest, other.ticketId, agentId);
+
+    const openBefore = await fetchTicket(adminRequest, open.ticketId);
+    const closedBefore = await fetchTicket(adminRequest, closed.ticketId);
     await deleteUser(adminRequest, user.id);
 
-    // The ticket keeps its assignee.
-    expect((await fetchTicket(adminRequest, thread.ticketId)).assignee).toEqual({
-      id: user.id,
-      name: user.name,
+    // Any status: the open and the closed ticket are both unassigned; activity is untouched.
+    const openAfter = await fetchTicket(adminRequest, open.ticketId);
+    expect(openAfter.assignee).toBeNull();
+    expect(openAfter.lastMessageAt).toBe(openBefore.lastMessageAt);
+    const closedAfter = await fetchTicket(adminRequest, closed.ticketId);
+    expect(closedAfter).toMatchObject({ assignee: null, status: 'closed' });
+    expect(closedAfter.lastMessageAt).toBe(closedBefore.lastMessageAt);
+    // Someone else's ticket keeps its assignee.
+    expect((await fetchTicket(adminRequest, other.ticketId)).assignee).toEqual({
+      id: agentId,
+      name: SEEDED_AGENT_NAME,
     });
 
-    await page.goto(`/tickets/${thread.ticketId}`);
-    const select = assigneeSelect(page);
-    await expect(select).toContainText(`${user.name} (deleted)`);
+    // The "Unassigned" filter follows (each sender is unique, so `q` scopes to one ticket).
+    const unassigned = (thread: Thread) =>
+      listedIds(adminRequest, { q: thread.sender.email, assignee: 'unassigned' });
+    expect(await unassigned(open)).toEqual([open.ticketId]);
+    expect(await unassigned(closed)).toEqual([closed.ticketId]);
+    expect(await unassigned(other)).toEqual([]);
 
+    // The detail page shows "Unassigned" and the deleted user can't be picked.
+    await page.goto(`/tickets/${open.ticketId}`);
+    const select = assigneeSelect(page);
+    await expect(select).toContainText('Unassigned');
     await expect(select).not.toHaveAttribute('data-disabled');
     await select.click();
-    await expect(page.getByRole('option', { name: `${user.name} (deleted)` })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
+    await expect(page.getByRole('option', { name: SEEDED_AGENT_NAME, exact: true })).toBeVisible();
+    await expect(page.getByRole('option', { name: user.name })).toHaveCount(0);
   });
 });
 

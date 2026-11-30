@@ -87,11 +87,17 @@ export async function updateCredentialUser(
 }
 
 /**
- * Soft-deletes a user: the row is kept with `deletedAt` set, and every session
- * is revoked. Sign-in is then refused by the session hook in auth.ts.
+ * Soft-deletes a user: the row is kept with `deletedAt` set, every ticket
+ * assigned to them becomes unassigned (same transaction), and every session is
+ * revoked. Sign-in is then refused by the session hook in auth.ts.
+ * Returns how many tickets were unassigned.
  */
 export async function softDeleteUser(id: string) {
+  const [, unassigned] = await prisma.$transaction([
+    prisma.user.update({ where: { id }, data: { deletedAt: new Date() } }),
+    prisma.ticket.updateMany({ where: { assigneeId: id }, data: { assigneeId: null } }),
+  ]);
   const ctx = await auth.$context;
-  await ctx.internalAdapter.updateUser(id, { deletedAt: new Date() });
   await ctx.internalAdapter.deleteUserSessions(id);
+  return unassigned.count;
 }

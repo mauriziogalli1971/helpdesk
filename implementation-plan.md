@@ -138,7 +138,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [ ] 9.2 Run inside a `$transaction` with `SELECT … FOR UPDATE` on the state row
 - [ ] 9.3 Leave unassigned when no eligible agent exists
 - [ ] 9.4 Call assignment after classification in `ticket.process`
-- [ ] 9.5 Reassign open tickets when an agent is deactivated/deleted
+- [ ] 9.5 Reassign open tickets when an agent is deactivated/deleted _(deleting a user already unassigns all their tickets; round-robin reassignment pending)_
 - [x] 9.6 Frontend: "Unassigned" filter and "Assign to me" action _(filter in the list bar; "Assign to me" on the ticket detail page)_
 - [ ] 9.7 Tests: rotation order, skipping inactive agents, concurrency
 

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createUserSchema, Role, updateUserSchema } from '@ticket/shared';
 
 // Better Auth's internals and the Prisma client are stubbed: the service only orchestrates them.
-const { ctx, sessionDeleteMany } = vi.hoisted(() => ({
+const { ctx, sessionDeleteMany, userUpdate, ticketUpdateMany, transaction } = vi.hoisted(() => ({
   ctx: {
     password: { hash: vi.fn() },
     internalAdapter: {
@@ -16,9 +16,19 @@ const { ctx, sessionDeleteMany } = vi.hoisted(() => ({
     },
   },
   sessionDeleteMany: vi.fn(),
+  userUpdate: vi.fn(),
+  ticketUpdateMany: vi.fn(),
+  transaction: vi.fn(),
 }));
 vi.mock('../auth.js', () => ({ auth: { $context: Promise.resolve(ctx) } }));
-vi.mock('../db/prisma.js', () => ({ prisma: { session: { deleteMany: sessionDeleteMany } } }));
+vi.mock('../db/prisma.js', () => ({
+  prisma: {
+    session: { deleteMany: sessionDeleteMany },
+    user: { update: userUpdate },
+    ticket: { updateMany: ticketUpdateMany },
+    $transaction: transaction,
+  },
+}));
 
 const { createCredentialUser, softDeleteUser, updateCredentialUser, userEmailExists } =
   await import('./users.js');
@@ -134,11 +144,42 @@ describe('updateCredentialUser', () => {
 });
 
 describe('softDeleteUser', () => {
-  it('sets deletedAt and revokes every session', async () => {
+  // The array form of $transaction receives the (lazy) queries; the stubs return markers so
+  // the test can check both writes went into the same transaction.
+  beforeEach(() => {
+    userUpdate.mockReturnValue('user-update');
+    ticketUpdateMany.mockReturnValue('ticket-update-many');
+    transaction.mockResolvedValue([USER, { count: 2 }]);
+  });
+
+  it('sets deletedAt and unassigns their tickets in one transaction', async () => {
+    await expect(softDeleteUser('u-1')).resolves.toBe(2);
+
+    expect(userUpdate).toHaveBeenCalledWith({
+      where: { id: 'u-1' },
+      data: { deletedAt: expect.any(Date) },
+    });
+    expect(ticketUpdateMany).toHaveBeenCalledWith({
+      where: { assigneeId: 'u-1' },
+      data: { assigneeId: null },
+    });
+    expect(transaction).toHaveBeenCalledWith(['user-update', 'ticket-update-many']);
+  });
+
+  it('revokes every session after the transaction', async () => {
     await softDeleteUser('u-1');
 
-    expect(adapter.updateUser).toHaveBeenCalledWith('u-1', { deletedAt: expect.any(Date) });
     expect(adapter.deleteUserSessions).toHaveBeenCalledWith('u-1');
+    expect(transaction.mock.invocationCallOrder[0]).toBeLessThan(
+      adapter.deleteUserSessions.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it('revokes no sessions when the transaction fails', async () => {
+    transaction.mockRejectedValue(new Error('db down'));
+
+    await expect(softDeleteUser('u-1')).rejects.toThrow('db down');
+    expect(adapter.deleteUserSessions).not.toHaveBeenCalled();
   });
 });
 

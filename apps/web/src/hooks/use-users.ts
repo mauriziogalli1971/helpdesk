@@ -51,7 +51,13 @@ export function useDeleteUser() {
   return useMutation({
     mutationFn: (id: string) =>
       apiFetch<DeleteUserResponse>(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: usersKey }),
+    // Deleting a user also unassigns their tickets and drops them from the assignee picker.
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: usersKey }),
+        queryClient.invalidateQueries({ queryKey: ['tickets'] }),
+        queryClient.invalidateQueries({ queryKey: ['assignees'] }),
+      ]),
   });
 }
 

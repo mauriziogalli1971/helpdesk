@@ -53,7 +53,8 @@ function DeleteUserBody({ user, onDone }: { user: UserSummary; onDone: () => voi
       <AlertDialogHeader>
         <AlertDialogTitle>Delete user</AlertDialogTitle>
         <AlertDialogDescription>
-          {user.name} will be signed out and can no longer sign in. Their record is kept. Type{' '}
+          {user.name} will be signed out and can no longer sign in, and their tickets become
+          unassigned. Their record is kept. Type{' '}
           <strong className="font-semibold text-foreground">{user.name}</strong> to confirm.
         </AlertDialogDescription>
       </AlertDialogHeader>

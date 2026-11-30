@@ -65,7 +65,7 @@ describe('DeleteUserDialog', () => {
     const dialog = await openDialog();
 
     expect(dialog).toHaveTextContent(
-      'Bob Agent will be signed out and can no longer sign in. Their record is kept. Type Bob Agent to confirm.',
+      'Bob Agent will be signed out and can no longer sign in, and their tickets become unassigned. Their record is kept. Type Bob Agent to confirm.',
     );
     expect(within(dialog).getByLabelText("Type the user's name to confirm")).toHaveValue('');
   });
@@ -124,7 +124,7 @@ describe('DeleteUserDialog', () => {
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
   });
 
-  it('invalidates the users list after deleting', async () => {
+  it('invalidates the users, tickets and assignees after deleting', async () => {
     mockFetch(() => Response.json(deleted));
     const { queryClient } = renderWithQueryClient(<Harness />);
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
@@ -134,6 +134,9 @@ describe('DeleteUserDialog', () => {
     fireEvent.click(deleteButton(dialog));
 
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['users'] }));
+    // Their tickets were unassigned and they can't be picked any more.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['tickets'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['assignees'] });
   });
 
   it('keeps the dialog open and shows the server error when deleting fails', async () => {
