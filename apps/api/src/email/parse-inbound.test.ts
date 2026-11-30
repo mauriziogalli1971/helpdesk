@@ -72,12 +72,16 @@ describe('isAutoReply', () => {
     ['Precedence', 'bulk'],
     ['Precedence', 'auto_reply'],
     ['precedence', 'List'],
+    ['Precedence', 'Junk'],
+    ['PRECEDENCE', ' list '],
+    ['X-Autoreply', ''],
   ])('detects %s: %s', (name, value) => {
     expect(isAutoReply([h(name, value)])).toBe(true);
   });
 
   it('treats Auto-Submitted: no as a person', () => {
     expect(isAutoReply([h('Auto-Submitted', 'no')])).toBe(false);
+    expect(isAutoReply([h('auto-submitted', '  No ')])).toBe(false);
   });
 
   it('treats ordinary email as a person', () => {
@@ -93,11 +97,30 @@ describe('subjectTicketId', () => {
   it('returns null without a token', () => {
     expect(subjectTicketId('Re: Refund please #42')).toBeNull();
   });
+
+  it('only sees tokens within the first 1000 characters of a parsed subject', () => {
+    const subjectWithTokenAt = (offset: number) =>
+      postmarkInboundSchema.parse({
+        MessageID: 'pm-1',
+        FromFull: { Email: 'student@example.com' },
+        Subject: `${'s'.repeat(offset)} [#42]`,
+      }).Subject;
+    expect(subjectTicketId(subjectWithTokenAt(900))).toBe(42);
+    expect(subjectTicketId(subjectWithTokenAt(INBOUND_LIMITS.subject))).toBeNull();
+  });
 });
 
 describe('normalizeSubject', () => {
   it('drops reply/forward prefixes and the ticket token', () => {
     expect(normalizeSubject('Re: RE: Fwd: Login broken [#7]')).toBe('Login broken');
+  });
+
+  it('caps the stored subject at 300 characters', () => {
+    expect(normalizeSubject(`Re: ${'s'.repeat(1_000)}`)).toBe('s'.repeat(300));
+  });
+
+  it('collapses runs of whitespace', () => {
+    expect(normalizeSubject('Login \t  broken\n now')).toBe('Login broken now');
   });
 
   it('uses a placeholder for blank subjects', () => {
@@ -115,6 +138,10 @@ describe('stripQuotedText', () => {
       '> Try clearing your cache.',
     ].join('\n');
     expect(stripQuotedText(text).trim()).toBe('Thanks, that worked!');
+  });
+
+  it('drops inline > lines but keeps the text around them', () => {
+    expect(stripQuotedText('first\n> quoted\n  > indented quote\nsecond')).toBe('first\nsecond');
   });
 
   it('stops at an Outlook "Original Message" separator', () => {

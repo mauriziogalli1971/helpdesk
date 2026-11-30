@@ -9,28 +9,18 @@ import {
   type StorageState,
 } from './fixtures.js';
 
+// Real browser sessions: protected routes redirect without a cookie, the session survives a
+// reload and is shared across pages, "Remember me" decides whether the cookie survives a browser
+// restart, and signing out revokes the session server-side (back button, reload, old cookie).
+// Unit/component tests cover: route guards for every protected path, the not-found page, the
+// post-login redirect target, admin/agent nav items and the /users role guard.
+
 test.describe('Protected routes without a session', () => {
-  for (const path of ['/', '/tickets', '/tickets/some-ticket-id', '/users']) {
-    test(`${path} redirects to /login`, async ({ page }) => {
-      await page.goto(path);
-
-      await expect(page).toHaveURL('/login');
-      await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
-    });
-  }
-
-  test('unknown routes show the public not-found page', async ({ page }) => {
-    await page.goto(`/does-not-exist-${Date.now()}`);
-
-    await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
-  });
-
-  test('after a deep-link redirect, signing in lands on the dashboard', async ({ page }) => {
-    // The app does not preserve the intended destination: login always goes to "/".
+  test('/tickets redirects to /login', async ({ page }) => {
     await page.goto('/tickets');
-    await expect(page).toHaveURL('/login');
 
-    await loginAs(page, admin);
+    await expect(page).toHaveURL('/login');
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
   });
 });
 

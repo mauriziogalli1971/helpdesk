@@ -148,6 +148,18 @@ describe('DeleteUserDialog', () => {
     expect(screen.getByRole('alertdialog', { name: 'Delete user' })).toBeInTheDocument();
   });
 
+  it('Cancel closes the dialog without deleting the user', async () => {
+    const fetchMock = mockFetch(() => Response.json(deleted));
+    renderWithQueryClient(<Harness />);
+    const dialog = await openDialog();
+    typeName(dialog, bob.name);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('starts empty again after being cancelled', async () => {
     renderWithQueryClient(<Harness />);
     let dialog = await openDialog();

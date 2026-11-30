@@ -105,7 +105,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [x] 6.9 Ignore auto-replies (`Auto-Submitted`) and duplicate `Message-ID`s
 - [x] 6.10 Frontend: reply composer on ticket detail _(`ReplyForm`: Send reply / Send & resolve)_
 - [ ] 6.11 Frontend: "Simulate inbound email" admin page (posts webhook-shaped payload)
-- [ ] 6.12 Tests: threading logic, duplicate handling, webhook auth _(parser unit tests in `apps/api` + E2E `email-intake.spec.ts`; DB-level integration tests wait for 3.14a)_
+- [ ] 6.12 Tests: threading logic, duplicate handling, webhook auth _(unit: `parse-inbound.test.ts`, `services/inbound-email.test.ts`, `middleware/require-basic-auth.test.ts`; E2E `email-intake.spec.ts` keeps the end-to-end webhook flow; DB-level integration tests wait for 3.14a)_
 
 **Checkpoint:** a simulated email creates a ticket; an agent replies; the student's follow-up lands in the same thread.
 

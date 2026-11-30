@@ -1,14 +1,32 @@
-import type { InboundWebhookResponse, ListTicketsResponse, TicketSummary } from '@ticket/shared';
+import type {
+  GetTicketResponse,
+  InboundWebhookResponse,
+  ListAssigneesResponse,
+  ListTicketsResponse,
+  TicketDetail,
+  TicketSummary,
+  UpdateTicketResponse,
+} from '@ticket/shared';
 import type { APIRequestContext, Page } from '@playwright/test';
-import { WEB_URL, agent, expect, loginAs, test } from './fixtures.js';
+import { WEB_URL, admin, agent, expect, loginAs, test } from './fixtures.js';
 import { POSTMARK_WEBHOOK_PASSWORD, POSTMARK_WEBHOOK_USER } from './webhook-credentials.js';
 
-// Inbound email → tickets: the Postmark webhook contract (auth, validation, threading,
-// idempotency, auto-reply filtering) and the resulting /tickets list for admins and agents.
+// Inbound email → tickets, end to end through the real webhook, DB and UI: webhook wiring
+// (401 with a Basic challenge, 400, a > 1 MB payload accepted), a new email creating a ticket,
+// an In-Reply-To reply appended; `GET /api/tickets` wiring (401 before validation, one 400 per
+// query group) and what only Postgres decides — sort order (case-insensitive subject, message
+// count, enum order, NULLS LAST), `ILIKE` search with literal `%` / `_`, filters AND-ed with
+// `q`, page totals and splits; and the /tickets page for admins and agents (header sort, search
+// and pages kept in the URL across reloads).
+// Unit/component tests cover: wrong webhook password, subject / name normalisation, [#id] /
+// References / other-sender / closed / resolved threading, stored bodies (StrippedTextReply,
+// quote stripping) and Date → sentAt, duplicates, auto-reply detection, hostile-input
+// truncation, the remaining query 400s and defaults, invalid URL params, the filtered empty
+// state and Clear filters, rows per page and the past-the-end page UI.
 // The DB is reset once per run and shared with other specs: every email uses a unique
 // sender address and unique ids, and assertions look tickets up by id or sender.
-// Not covered yet: replies to a closed ticket (no API to close a ticket) and the stored
-// message body (no endpoint exposes messages).
+// Ticket state the webhook can't produce (closed / resolved, priority, assignee) is set with
+// `PATCH /api/tickets/:id`; stored messages are read back with `GET /api/tickets/:id`.
 
 const WEBHOOK_PATH = '/api/webhooks/postmark';
 
@@ -136,6 +154,51 @@ async function getTicket(adminRequest: APIRequestContext, id: number, email: str
   return ticket as TicketSummary;
 }
 
+/** `GET /api/tickets/:id` (ticket with its messages, oldest first); expects 200. */
+async function fetchTicketDetail(adminRequest: APIRequestContext, id: number) {
+  const res = await adminRequest.get(`/api/tickets/${id}`);
+  expect(res.status(), `GET /api/tickets/${id}`).toBe(200);
+  return ((await res.json()) as GetTicketResponse).ticket;
+}
+
+/** The only message of ticket `ticket` (fails if it has more or none). */
+function onlyMessage(ticket: TicketDetail) {
+  expect(ticket.messages, `messages of ticket #${ticket.id}`).toHaveLength(1);
+  const [message] = ticket.messages;
+  if (!message) throw new Error('unreachable');
+  return message;
+}
+
+type TicketChanges = {
+  status?: 'open' | 'resolved' | 'closed';
+  priority?: 'low' | 'medium' | 'high';
+  assigneeId?: string | null;
+};
+
+/** `PATCH /api/tickets/:id` with `changes`; expects 200 and returns the updated ticket. */
+async function patchTicket(adminRequest: APIRequestContext, id: number, changes: TicketChanges) {
+  const res = await adminRequest.patch(`/api/tickets/${id}`, { data: changes });
+  expect(res.status(), `PATCH #${id} ${JSON.stringify(changes)}: ${await res.text()}`).toBe(200);
+  return ((await res.json()) as UpdateTicketResponse).ticket;
+}
+
+const setStatus = (
+  adminRequest: APIRequestContext,
+  id: number,
+  status: NonNullable<TicketChanges['status']>,
+) => patchTicket(adminRequest, id, { status });
+
+/** The seeded user with `email`, from `GET /api/assignees`. */
+async function seededAssignee(adminRequest: APIRequestContext, email: string) {
+  const res = await adminRequest.get('/api/assignees');
+  expect(res.status(), 'GET /api/assignees').toBe(200);
+  const { assignees } = (await res.json()) as ListAssigneesResponse;
+  const user = assignees.find((a) => a.email === email.toLowerCase());
+  expect(user, `seeded user ${email} in GET /api/assignees`).toBeDefined();
+  if (!user) throw new Error('unreachable');
+  return user;
+}
+
 /** The /tickets table row of ticket `id`. */
 function ticketRow(page: Page, ticket: TicketSummary) {
   return page
@@ -235,18 +298,6 @@ test.describe('Postmark webhook authentication', () => {
     expect(res.headers()['www-authenticate']).toMatch(/^Basic /);
     expect(await ticketsFrom(adminRequest, sender.email)).toEqual([]);
   });
-
-  test('rejects a wrong password with 401', async ({ request, adminRequest }) => {
-    const sender = newSender('badauth');
-    const res = await request.post(WEBHOOK_PATH, {
-      data: newEmail(sender).payload,
-      headers: { Authorization: basicAuth(POSTMARK_WEBHOOK_USER, `wrong-${unique()}`) },
-    });
-
-    expect(res.status()).toBe(401);
-    expect(res.headers()['www-authenticate']).toMatch(/^Basic /);
-    expect(await ticketsFrom(adminRequest, sender.email)).toEqual([]);
-  });
 });
 
 test.describe('Postmark webhook validation', () => {
@@ -283,37 +334,6 @@ test.describe('New emails', () => {
     expect(ticket.createdAt).toMatch(ISO_DATE);
     expect(ticket.lastMessageAt).toMatch(ISO_DATE);
   });
-
-  test('uses the email address as the student name when Name is blank', async ({
-    request,
-    adminRequest,
-  }) => {
-    const sender = { ...newSender('noname'), name: '' };
-    const ticketId = await createTicket(request, newEmail(sender).payload);
-
-    expect((await getTicket(adminRequest, ticketId, sender.email)).studentName).toBe(sender.email);
-  });
-
-  test('strips Re:/Fwd: prefixes and a foreign [#id] token from the subject', async ({
-    request,
-    adminRequest,
-  }) => {
-    const sender = newSender('subject');
-    const { payload } = newEmail(sender, { subject: 'Re: Fwd: Hello [#999999]' });
-
-    const ticketId = await createTicket(request, payload);
-
-    expect((await getTicket(adminRequest, ticketId, sender.email)).subject).toBe('Hello');
-  });
-
-  test('a blank subject becomes "(no subject)"', async ({ request, adminRequest }) => {
-    const sender = newSender('blank');
-    const { payload } = newEmail(sender, { subject: '   ' });
-
-    const ticketId = await createTicket(request, payload);
-
-    expect((await getTicket(adminRequest, ticketId, sender.email)).subject).toBe('(no subject)');
-  });
 });
 
 test.describe('Replies', () => {
@@ -337,91 +357,34 @@ test.describe('Replies', () => {
     const tickets = await listTickets(adminRequest);
     expect(tickets[0]).toMatchObject({ id: ticketId, messageCount: 2 });
   });
-
-  test('a reply with only the [#id] subject token is appended (sender case-insensitive)', async ({
-    request,
-    adminRequest,
-  }) => {
-    const sender = newSender('token');
-    const original = newEmail(sender);
-    const ticketId = await createTicket(request, original.payload);
-
-    const reply = newEmail(
-      { ...sender, email: sender.email.toUpperCase() },
-      { subject: `Re: ${original.payload.Subject} [#${ticketId}]` },
-    );
-    expect(await deliver(request, reply.payload)).toEqual({ result: 'appended', ticketId });
-
-    expect((await getTicket(adminRequest, ticketId, sender.email)).messageCount).toBe(2);
-  });
-
-  test('a reply from a different sender creates a new ticket instead', async ({
-    request,
-    adminRequest,
-  }) => {
-    const student = newSender('owner');
-    const original = newEmail(student);
-    const ticketId = await createTicket(request, original.payload);
-    const stranger = newSender('stranger');
-
-    const viaHeader = newEmail(stranger, {
-      subject: `Re: ${original.payload.Subject}`,
-      headers: [{ Name: 'In-Reply-To', Value: `<${original.rfcMessageId}>` }],
-    });
-    const viaToken = newEmail(stranger, { subject: `Re: question [#${ticketId}]` });
-    const headerTicketId = await createTicket(request, viaHeader.payload);
-    const tokenTicketId = await createTicket(request, viaToken.payload);
-
-    expect(headerTicketId).not.toBe(ticketId);
-    expect(tokenTicketId).not.toBe(ticketId);
-    expect(tokenTicketId).not.toBe(headerTicketId);
-    expect((await getTicket(adminRequest, ticketId, student.email)).messageCount).toBe(1);
-    expect(await getTicket(adminRequest, headerTicketId, stranger.email)).toMatchObject({
-      studentEmail: stranger.email,
-      messageCount: 1,
-    });
-  });
-
-  test.fixme('a reply to a closed ticket creates a new ticket', () => {
-    // Needs a way to close a ticket (no API or UI yet).
-  });
 });
 
-test.describe('Duplicates and auto-replies', () => {
-  test('a redelivery with the same Postmark MessageID is a duplicate', async ({
-    request,
-    adminRequest,
-  }) => {
-    const sender = newSender('retry');
+// Postmark payloads embed base64 attachments: the webhook has its own 10 MB body limit, mounted
+// before the global 1 MB `express.json()`.
+test.describe('Postmark webhook payload size', () => {
+  test('a payload over 1 MB (base64 attachment) is accepted', async ({ request, adminRequest }) => {
+    const sender = newSender('big');
+    const content = Buffer.alloc(1_500_000, 7).toString('base64'); // ~2 MB of base64
     const { payload } = newEmail(sender);
-    const ticketId = await createTicket(request, payload);
+    const withAttachment = {
+      ...payload,
+      Attachments: [
+        {
+          Name: 'scan.bin',
+          Content: content,
+          ContentType: 'application/octet-stream',
+          ContentLength: 1_500_000,
+        },
+      ],
+    };
+    expect(JSON.stringify(withAttachment).length, 'payload size').toBeGreaterThan(1024 * 1024);
 
-    expect(await deliver(request, payload)).toEqual({ result: 'duplicate', ticketId });
-    expect((await getTicket(adminRequest, ticketId, sender.email)).messageCount).toBe(1);
-  });
+    const ticketId = await createTicket(request, withAttachment);
 
-  test('a new MessageID with an already stored RFC Message-ID is a duplicate', async ({
-    request,
-    adminRequest,
-  }) => {
-    const sender = newSender('resent');
-    const { payload } = newEmail(sender);
-    const ticketId = await createTicket(request, payload);
-
-    const resent = { ...payload, MessageID: `pm-${unique()}` };
-    expect(await deliver(request, resent)).toEqual({ result: 'duplicate', ticketId });
-    expect((await getTicket(adminRequest, ticketId, sender.email)).messageCount).toBe(1);
-  });
-
-  test('an auto-reply is ignored and creates no ticket', async ({ request, adminRequest }) => {
-    const sender = newSender('ooo');
-    const { payload } = newEmail(sender, {
-      subject: 'Out of office',
-      headers: [{ Name: 'Auto-Submitted', Value: 'auto-replied' }],
-    });
-
-    expect(await deliver(request, payload)).toEqual({ result: 'ignored', reason: 'auto-reply' });
-    expect(await ticketsFrom(adminRequest, sender.email)).toEqual([]);
+    // Attachments are ignored for now; the text is stored as usual.
+    expect(onlyMessage(await fetchTicketDetail(adminRequest, ticketId)).body).toBe(
+      payload.TextBody,
+    );
   });
 });
 
@@ -440,17 +403,97 @@ test.describe('Tickets API', () => {
 });
 
 // Each request searches for the test's own sender, so other tickets in the shared DB never
-// interfere. Nulls-last can't be covered here: webhook tickets have no
-// priority/category/assignee and nothing can set them yet.
+// interfere. Webhook tickets are open, unclassified and unassigned; the tests set status,
+// priority and assignee with PATCH.
 test.describe('Tickets API sorting', () => {
-  for (const query of ['?sort=bogus', '?order=up', '?sort=subject&sort=id']) {
-    test(`rejects ${query} with 400`, async ({ adminRequest }) => {
-      const res = await adminRequest.get(`/api/tickets${query}`);
+  test('sorts by status in declaration order: open, resolved, closed', async ({
+    request,
+    adminRequest,
+  }) => {
+    const sender = newSender('api-status');
+    const prefix = `Status ${unique()}`;
+    // Created in neither sort order, so the id tie-break can't produce the expected order.
+    const [closed, open, resolved] = [`${prefix} closed`, `${prefix} open`, `${prefix} resolved`];
+    for (const subject of [closed, open, resolved]) {
+      const id = await createTicket(request, newEmail(sender, { subject }).payload);
+      if (subject === closed) await setStatus(adminRequest, id, 'closed');
+      if (subject === resolved) await setStatus(adminRequest, id, 'resolved');
+    }
 
-      expect(res.status()).toBe(400);
-      expect(await res.json()).toMatchObject({ error: 'Validation failed' });
-    });
-  }
+    expect(
+      await subjectsInOrder(adminRequest, sender.email, { sort: 'status', order: 'asc' }),
+    ).toEqual([open, resolved, closed]);
+    expect(
+      await subjectsInOrder(adminRequest, sender.email, { sort: 'status', order: 'desc' }),
+    ).toEqual([closed, resolved, open]);
+  });
+
+  test('sorts by priority low → high and lists unset priorities last both ways', async ({
+    request,
+    adminRequest,
+  }) => {
+    const sender = newSender('api-priority');
+    const prefix = `Priority ${unique()}`;
+    const [none, high, low, medium] = ['none', 'high', 'low', 'medium'].map(
+      (p) => `${prefix} ${p}`,
+    );
+    for (const subject of [none, high, low, medium]) {
+      const id = await createTicket(request, newEmail(sender, { subject }).payload);
+      if (subject === high) await patchTicket(adminRequest, id, { priority: 'high' });
+      if (subject === low) await patchTicket(adminRequest, id, { priority: 'low' });
+      if (subject === medium) await patchTicket(adminRequest, id, { priority: 'medium' });
+    }
+
+    expect(
+      await subjectsInOrder(adminRequest, sender.email, { sort: 'priority', order: 'asc' }),
+    ).toEqual([low, medium, high, none]);
+    expect(
+      await subjectsInOrder(adminRequest, sender.email, { sort: 'priority', order: 'desc' }),
+    ).toEqual([high, medium, low, none]);
+  });
+
+  test('sorts by assignee name and lists unassigned tickets last both ways', async ({
+    request,
+    adminRequest,
+  }) => {
+    const sender = newSender('api-assignee');
+    const prefix = `Assignee ${unique()}`;
+    const users = [
+      await seededAssignee(adminRequest, agent.email),
+      await seededAssignee(adminRequest, admin.email),
+    ];
+    // Same comparison as the API: lower-cased names in byte order ("C" collation).
+    const [first, second] = users.sort((a, b) =>
+      a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1,
+    );
+    if (!first || !second) throw new Error('unreachable');
+    expect(first.name.toLowerCase(), 'seeded names differ').not.toBe(second.name.toLowerCase());
+
+    const [unassigned, toSecond, toFirst] = [
+      `${prefix} unassigned`,
+      `${prefix} ${second.role}`,
+      `${prefix} ${first.role}`,
+    ];
+    for (const subject of [unassigned, toSecond, toFirst]) {
+      const id = await createTicket(request, newEmail(sender, { subject }).payload);
+      if (subject === toFirst) await patchTicket(adminRequest, id, { assigneeId: first.id });
+      if (subject === toSecond) await patchTicket(adminRequest, id, { assigneeId: second.id });
+    }
+
+    expect(
+      await subjectsInOrder(adminRequest, sender.email, { sort: 'assignee', order: 'asc' }),
+    ).toEqual([toFirst, toSecond, unassigned]);
+    expect(
+      await subjectsInOrder(adminRequest, sender.email, { sort: 'assignee', order: 'desc' }),
+    ).toEqual([toSecond, toFirst, unassigned]);
+  });
+
+  test('rejects ?sort=bogus with 400', async ({ adminRequest }) => {
+    const res = await adminRequest.get('/api/tickets?sort=bogus');
+
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toMatchObject({ error: 'Validation failed' });
+  });
 
   test('sorts by subject case-insensitively in both directions', async ({
     request,
@@ -489,41 +532,17 @@ test.describe('Tickets API sorting', () => {
       await subjectsInOrder(adminRequest, sender.email, { sort: 'messageCount', order: 'desc' }),
     ).toEqual([busy.payload.Subject, quiet.payload.Subject]);
   });
-
-  test('defaults to the latest activity first', async ({ request, adminRequest }) => {
-    const sender = newSender('api-default');
-    const prefix = `Default ${unique()}`;
-    const [older, newer] = [`${prefix} A`, `${prefix} B`];
-    for (const subject of [older, newer]) {
-      await createTicket(request, newEmail(sender, { subject }).payload);
-    }
-
-    const byDefault = await subjectsInOrder(adminRequest, sender.email);
-    expect(byDefault).toEqual([newer, older]);
-    expect(
-      await subjectsInOrder(adminRequest, sender.email, { sort: 'lastMessageAt', order: 'desc' }),
-    ).toEqual(byDefault);
-  });
 });
 
 // Filters and search narrow the list server-side. Each test searches for its own unique
 // subject prefix, so the other tickets in the shared DB never match.
 test.describe('Tickets API filters and search', () => {
-  const tooLong = 'x'.repeat(201);
-  for (const [label, query] of [
-    ['?status=pending', '?status=pending'],
-    ['?priority=urgent', '?priority=urgent'],
-    ['?assignee=bob', '?assignee=bob'],
-    ['?status=open&status=closed', '?status=open&status=closed'],
-    ['?q=<201 chars>', `?q=${tooLong}`],
-  ] as const) {
-    test(`rejects ${label} with 400`, async ({ adminRequest }) => {
-      const res = await adminRequest.get(`/api/tickets${query}`);
+  test('rejects ?status=pending with 400', async ({ adminRequest }) => {
+    const res = await adminRequest.get('/api/tickets?status=pending');
 
-      expect(res.status()).toBe(400);
-      expect(await res.json()).toMatchObject({ error: 'Validation failed' });
-    });
-  }
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toMatchObject({ error: 'Validation failed' });
+  });
 
   test('q matches the subject case-insensitively and the student email', async ({
     request,
@@ -582,31 +601,11 @@ test.describe('Tickets API filters and search', () => {
 });
 
 test.describe('Tickets API pagination', () => {
-  for (const query of [
-    '?page=0',
-    '?page=abc',
-    '?page=1.5',
-    '?page=10001',
-    '?pageSize=30',
-    '?pageSize=0',
-  ]) {
-    test(`rejects ${query} with 400`, async ({ adminRequest }) => {
-      const res = await adminRequest.get(`/api/tickets${query}`);
+  test('rejects ?page=0 with 400', async ({ adminRequest }) => {
+    const res = await adminRequest.get('/api/tickets?page=0');
 
-      expect(res.status()).toBe(400);
-      expect(await res.json()).toMatchObject({ error: 'Validation failed' });
-    });
-  }
-
-  test('defaults to page 1 of 25 tickets', async ({ request, adminRequest }) => {
-    await createTicket(request, newEmail(newSender('api-page-default')).payload);
-
-    const body = await fetchTickets(adminRequest);
-
-    expect(body).toMatchObject({ page: 1, pageSize: 25 });
-    expect(body.tickets.length).toBeGreaterThan(0);
-    expect(body.tickets.length).toBeLessThanOrEqual(25);
-    expect(body.total).toBeGreaterThanOrEqual(body.tickets.length);
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toMatchObject({ error: 'Validation failed' });
   });
 
   test('reports the total and returns an empty page past the end', async ({
@@ -687,24 +686,6 @@ test.describe('Tickets page', () => {
     await expect(subjects).toHaveText([c, b, a]);
   });
 
-  test('falls back to the default sort for an invalid sort parameter', async ({
-    request,
-    adminPage: page,
-  }) => {
-    const sender = newSender('sort-bogus');
-    const prefix = `Bogus ${unique()}`;
-    const [first, second] = [`${prefix} A`, `${prefix} B`];
-    for (const subject of [first, second]) {
-      await createTicket(request, newEmail(sender, { subject }).payload);
-    }
-
-    // Each param falls back on its own (`order=asc` would be kept), so both are invalid.
-    await page.goto(`/tickets?sort=bogus&order=up&${qs({ q: prefix }).slice(1)}`);
-    await expect(columnHeader(page, 'Last activity')).toHaveAttribute('aria-sort', 'descending');
-    await expect(columnHeader(page, 'Subject')).toHaveAttribute('aria-sort', 'none');
-    await expect(subjectsFrom(page, sender.email)).toHaveText([second, first]);
-  });
-
   test('search narrows the list, is written to the URL and survives a reload', async ({
     request,
     adminPage: page,
@@ -726,64 +707,6 @@ test.describe('Tickets page', () => {
     await expect(search).toHaveValue(prefix);
     await expect(bodyRows(page)).toHaveCount(2);
     await expect(subjectsFrom(page, sender.email)).toHaveText([second, first]);
-  });
-
-  test('a filter with no matches shows an empty state whose Clear filters resets the list', async ({
-    request,
-    adminPage: page,
-  }) => {
-    const sender = newSender('ui-empty');
-    const prefix = `empty-${unique()}`;
-    const subject = `${prefix} open ticket`;
-    await createTickets(request, sender, [subject]);
-    const table = page.getByRole('table', { name: 'Tickets' });
-    const status = filterBar(page).getByRole('combobox', { name: 'Status' });
-
-    await page.goto(`/tickets${qs({ q: prefix })}`);
-    await expect(subjectsFrom(page, sender.email)).toHaveText([subject]);
-
-    await status.click();
-    await page.getByRole('option', { name: 'Closed', exact: true }).click();
-    await expectTicketsUrl(page, { q: prefix, status: 'closed' });
-    await expect(table.getByText('No tickets match your filters.')).toBeVisible();
-
-    await table.getByRole('button', { name: 'Clear filters' }).click();
-    await expectTicketsUrl(page, {});
-    // Unfiltered again: the ticket is the newest, so it's on page 1.
-    await expect(table.getByRole('link', { name: subject, exact: true })).toBeVisible();
-    await expect(filterBar(page).getByRole('searchbox', { name: 'Search tickets' })).toHaveValue(
-      '',
-    );
-    await expect(status).toContainText('All statuses');
-    await expect(filterBar(page).getByRole('button', { name: 'Clear filters' })).toBeDisabled();
-  });
-
-  test('Clear filters keeps the sort', async ({ adminPage: page }) => {
-    await page.goto(`/tickets?sort=subject&order=asc&q=keep-sort-${unique()}`);
-
-    await filterBar(page).getByRole('button', { name: 'Clear filters' }).click();
-    await expectTicketsUrl(page, { sort: 'subject', order: 'asc' });
-    await expect(columnHeader(page, 'Subject')).toHaveAttribute('aria-sort', 'ascending');
-  });
-
-  test('an invalid filter param is ignored and the others still apply', async ({
-    request,
-    adminPage: page,
-  }) => {
-    const sender = newSender('ui-invalid');
-    const prefix = `invalid-${unique()}`;
-    const subject = `${prefix} ticket`;
-    await createTickets(request, sender, [subject]);
-
-    await page.goto(`/tickets${qs({ status: 'pending', q: prefix })}`);
-    await expect(filterBar(page).getByRole('combobox', { name: 'Status' })).toContainText(
-      'All statuses',
-    );
-    await expect(filterBar(page).getByRole('searchbox', { name: 'Search tickets' })).toHaveValue(
-      prefix,
-    );
-    await expect(bodyRows(page)).toHaveCount(1);
-    await expect(subjectsFrom(page, sender.email)).toHaveText([subject]);
   });
 });
 
@@ -849,32 +772,5 @@ test.describe('Tickets pagination with 11 tickets', () => {
     });
     await expect(nav.getByText('Page 1 of 2', { exact: true })).toBeVisible();
     await expect(subjectsFrom(page, sender.email)).toHaveText(subjects.slice(0, 10));
-  });
-
-  test('changing rows per page goes back to page 1', async ({ adminPage: page }) => {
-    const nav = pagination(page);
-
-    await page.goto(`/tickets${qs({ q: sender.email, pageSize: '10', page: '2' })}`);
-    await expect(nav.getByText('Page 2 of 2', { exact: true })).toBeVisible();
-
-    await nav.getByRole('combobox', { name: 'Rows per page' }).click();
-    await page.getByRole('option', { name: '25', exact: true }).click();
-    await expectTicketsUrl(page, { q: sender.email });
-    await expect(nav.getByText('Showing 1–11 of 11', { exact: true })).toBeVisible();
-    await expect(nav.getByText('Page 1 of 1', { exact: true })).toBeVisible();
-    await expect(bodyRows(page)).toHaveCount(11);
-  });
-
-  test('a page past the end offers to go back to the first page', async ({ adminPage: page }) => {
-    const table = page.getByRole('table', { name: 'Tickets' });
-
-    await page.goto(`/tickets${qs({ q: sender.email, page: '5' })}`);
-    await expect(table.getByText('This page is empty.')).toBeVisible();
-    await expect(pagination(page).getByText('11 tickets', { exact: true })).toBeVisible();
-
-    await table.getByRole('button', { name: 'Go to first page' }).click();
-    await expectTicketsUrl(page, { q: sender.email });
-    await expect(bodyRows(page)).toHaveCount(11);
-    await expect(subjectsFrom(page, sender.email)).toHaveCount(11);
   });
 });

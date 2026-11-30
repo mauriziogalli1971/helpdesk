@@ -14,7 +14,7 @@ enum Role {
   agent
 }
 
-// Values of these enums are mirrored in packages/shared/src/index.ts.
+// Values of these enums are mirrored in packages/shared/src/ticket-enums.ts.
 enum Category {
   general_question
   technical_question

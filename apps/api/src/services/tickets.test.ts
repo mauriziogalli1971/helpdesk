@@ -532,6 +532,26 @@ describe('updateTicket status and category', () => {
     });
   });
 
+  it('resolving together with other fields also starts the auto-close clock', async () => {
+    vi.useFakeTimers({ now: NOW });
+    try {
+      userFindUnique.mockResolvedValueOnce({ deletedAt: null });
+      const data = await patchStatus('open', {
+        assigneeId: 'u-1',
+        status: TicketStatus.Resolved,
+        category: Category.GeneralQuestion,
+      });
+      expect(data).toEqual({
+        assigneeId: 'u-1',
+        status: 'resolved',
+        category: 'general_question',
+        resolvedAt: NOW,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('returns 404 when the ticket is missing on the status read, without updating', async () => {
     ticketUpdate.mockReset();
     lockStatus.mockResolvedValueOnce([]);
@@ -577,6 +597,10 @@ describe('updateTicketSchema', () => {
     ['an unknown category', { category: 'billing' }],
     ['a null status', { status: null }],
     ['a null category', { category: null }],
+    ['an empty id', { assigneeId: '' }],
+    ['a status in the wrong case', { status: 'Resolved' }],
+    ['a priority in the wrong case', { priority: 'High' }],
+    ['valid fields plus an unknown key', { status: 'open', priority: 'low', subject: 'Hacked' }],
   ])('rejects %s', (_name, body) => {
     expect(updateTicketSchema.safeParse(body).success).toBe(false);
   });

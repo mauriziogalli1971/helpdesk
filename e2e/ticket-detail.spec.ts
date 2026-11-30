@@ -8,7 +8,6 @@ import type {
 } from '@ticket/shared';
 import type { APIRequestContext, Locator, Page, PlaywrightWorkerArgs } from '@playwright/test';
 import {
-  admin,
   agent,
   apiStorageState,
   expect,
@@ -19,16 +18,21 @@ import {
 } from './fixtures.js';
 import { POSTMARK_WEBHOOK_PASSWORD, POSTMARK_WEBHOOK_USER } from './webhook-credentials.js';
 
-// Ticket detail: `GET /api/tickets/:id` and the /tickets/:id page (opened from a list row or
-// the subject link, back link back to the filtered list, not-found states), plus manual
-// assignment: `PATCH /api/tickets/:id`, `GET /api/assignees` and the "Assignee" select /
-// "Assign to me" on the page; and status / category / priority editing (same PATCH, `resolvedAt`
-// rules, the "Status" / "Category" / "Priority" selects, the list's status / category / priority
-// filters).
+// Ticket detail: `GET /api/tickets/:id` (one 401 / 400 / 404, the stored thread's shape, agents
+// allowed) and the /tickets/:id page opened by a real row click or the subject link (a ctrl/cmd
+// click doesn't open it; the back link restores the filtered list, also after a reload); manual
+// assignment and status / category / priority editing through `PATCH /api/tickets/:id` (agents
+// allowed, a soft-deleted assignee rejected, `resolvedAt` set / kept / cleared across requests),
+// the list's assignee / status / category / priority filters on real data, and the detail page's
+// selects persisting across reloads.
 // The DB is reset once per run and shared with other specs: every test creates its own ticket
 // through the Postmark webhook (unique sender, unique ids) and scopes list lookups with `?q=`.
 // Users created here are unique per test and are the only ones deleted (never the seeded ones).
 // Outbound ("Agent") messages and the reply form: see ticket-replies.spec.ts.
+// Unit/component tests cover: id validation edge cases, PATCH 400 bodies / id / 404 and unknown
+// assignee, the assignees list shape and order, combined PATCH bodies and per-field `resolvedAt`
+// rules (closing, priority changes), the detail page's loading / not-found / direct back link,
+// the "· Admin" hint, saving and error states of every select, and the Resolved date on close.
 
 const WEBHOOK_PATH = '/api/webhooks/postmark';
 
@@ -204,7 +208,6 @@ const chooseAssignee = (page: Page, option: string | RegExp) =>
 
 /** The seeded users' names (apps/api/prisma/seed.ts); never rename or delete them. */
 const SEEDED_AGENT_NAME = 'Agent';
-const SEEDED_ADMIN_NAME = 'Admin';
 
 /** `GET /api/assignees`; expects 200. */
 async function fetchAssignees(request: APIRequestContext) {
@@ -309,17 +312,28 @@ async function expectThreadShown(page: Page, thread: Thread) {
 }
 
 test.describe('Ticket detail API', () => {
-  test('GET /api/tickets/:id requires a session', async ({ request }) => {
+  test('GET /api/tickets/:id, GET /api/assignees and PATCH /api/tickets/:id require a session', async ({
+    request,
+  }) => {
     expect((await request.get('/api/tickets/1')).status()).toBe(401);
     // The session is checked before the id is validated.
     expect((await request.get('/api/tickets/abc')).status()).toBe(401);
+    expect((await request.get('/api/assignees')).status()).toBe(401);
+    for (const data of [
+      { assigneeId: null },
+      { status: 'resolved' },
+      { category: 'refund_request' },
+      { priority: 'high' },
+    ]) {
+      const res = await request.patch('/api/tickets/1', { data, headers: ORIGIN_HEADER });
+      expect(res.status(), `PATCH ${JSON.stringify(data)}`).toBe(401);
+    }
   });
 
-  test('rejects an id that is not a positive 32-bit integer with 400', async ({ adminRequest }) => {
-    for (const id of ['abc', '0', '-1', '1.5', '2147483648']) {
-      const res = await adminRequest.get(`/api/tickets/${id}`);
-      expect(res.status(), `GET /api/tickets/${id}`).toBe(400);
-    }
+  test('rejects an id that is not a positive integer with 400', async ({ adminRequest }) => {
+    const res = await adminRequest.get('/api/tickets/abc');
+
+    expect(res.status()).toBe(400);
   });
 
   test('returns 404 for an unknown ticket', async ({ adminRequest }) => {
@@ -470,96 +484,9 @@ test.describe('Ticket detail page', () => {
     await expectTicketsUrl(page, { q: thread.sender.email });
     await expect(ticketRow(page, thread)).toHaveCount(1);
   });
-
-  test('opened directly, the back link goes to the unfiltered list', async ({
-    request,
-    adminPage: page,
-  }) => {
-    const thread = await createThread(request, 'direct');
-
-    await page.goto(`/tickets/${thread.ticketId}`);
-
-    await expectThreadShown(page, thread);
-    await expect(backLink(page)).toHaveAttribute('href', '/tickets');
-  });
-
-  test('shows a loading status while the ticket loads', async ({ request, adminPage: page }) => {
-    const thread = await createThread(request, 'loading');
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    await page.route(`**/api/tickets/${thread.ticketId}`, async (route) => {
-      await released;
-      await route.continue();
-    });
-
-    await page.goto(`/tickets/${thread.ticketId}`);
-    const loadingStatus = page.getByRole('status').filter({ hasText: 'Loading ticket…' });
-    await expect(loadingStatus).toBeAttached();
-    await expect(page.locator('[aria-busy="true"]', { has: loadingStatus })).toBeAttached();
-
-    release();
-    await expect(page.getByRole('heading', { name: thread.subject, level: 1 })).toBeVisible();
-    await expect(loadingStatus).toHaveCount(0);
-  });
-
-  for (const id of ['999999', 'abc']) {
-    test(`/tickets/${id} shows "Ticket not found"`, async ({ adminPage: page }) => {
-      await page.goto(`/tickets/${id}`);
-
-      await expect(page.getByRole('heading', { name: 'Ticket not found', level: 1 })).toBeVisible();
-      await expect(page.getByText(`There is no ticket #${id}.`)).toBeVisible();
-      await expect(backLink(page)).toHaveAttribute('href', '/tickets');
-    });
-  }
 });
 
 test.describe('Ticket assignment API', () => {
-  test('GET /api/assignees and PATCH /api/tickets/:id require a session', async ({ request }) => {
-    expect((await request.get('/api/assignees')).status()).toBe(401);
-    const res = await request.patch('/api/tickets/1', {
-      data: { assigneeId: null },
-      headers: ORIGIN_HEADER,
-    });
-    expect(res.status()).toBe(401);
-  });
-
-  test('GET /api/assignees lists active users by name with only public fields', async ({
-    adminRequest,
-  }) => {
-    const active = await createUser(adminRequest, 'assignee-active');
-    const deleted = await createUser(adminRequest, 'assignee-deleted');
-    await deleteUser(adminRequest, deleted.id);
-
-    const assignees = await fetchAssignees(adminRequest);
-
-    for (const assignee of assignees) {
-      expect(Object.keys(assignee).sort()).toEqual(['email', 'id', 'name', 'role']);
-    }
-    const names = assignees.map((a) => a.name);
-    expect(names).toEqual(
-      [...names].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })),
-    );
-    expect(assignees).toContainEqual({
-      id: expect.any(String),
-      name: SEEDED_ADMIN_NAME,
-      email: admin.email.toLowerCase(),
-      role: 'admin',
-    });
-    expect(assignees).toContainEqual({
-      id: expect.any(String),
-      name: SEEDED_AGENT_NAME,
-      email: agent.email.toLowerCase(),
-      role: 'agent',
-    });
-    expect(assignees).toContainEqual({
-      id: active.id,
-      name: active.name,
-      email: active.email,
-      role: 'agent',
-    });
-    expect(assignees.map((a) => a.id)).not.toContain(deleted.id);
-  });
-
   test('agents can list assignees too', async ({ playwright }) => {
     const agentRequest = await newAgentRequest(playwright);
     try {
@@ -593,30 +520,44 @@ test.describe('Ticket assignment API', () => {
     expect((await fetchTicket(adminRequest, thread.ticketId)).assignee).toBeNull();
   });
 
-  test('admins can be assignees', async ({ request, adminRequest }) => {
-    const thread = await createThread(request, 'patch-admin');
-    const adminId = await seededUserId(adminRequest, admin.email);
-
-    const ticket = await assign(adminRequest, thread.ticketId, adminId);
-
-    expect(ticket.assignee).toEqual({ id: adminId, name: SEEDED_ADMIN_NAME });
-  });
-
-  test('agents can assign tickets', async ({ request, playwright }) => {
+  test('agents can assign tickets and change status, category and priority', async ({
+    request,
+    adminRequest,
+    playwright,
+  }) => {
     const thread = await createThread(request, 'patch-agent');
+    const before = await fetchTicket(adminRequest, thread.ticketId);
+    const agentId = await seededUserId(adminRequest, agent.email);
     const agentRequest = await newAgentRequest(playwright);
     try {
-      const agentId = await seededUserId(agentRequest, agent.email);
-
-      const ticket = await assign(agentRequest, thread.ticketId, agentId);
-
-      expect(ticket).toMatchObject({
+      const assigned = await assign(agentRequest, thread.ticketId, agentId);
+      expect(assigned).toMatchObject({
         id: thread.ticketId,
         assignee: { id: agentId, name: SEEDED_AGENT_NAME },
       });
+
+      const resolved = await updateTicket(agentRequest, thread.ticketId, { status: 'resolved' });
+      expect(resolved).toMatchObject({ status: 'resolved', resolvedAt: expect.any(String) });
+
+      const categorised = await updateTicket(agentRequest, thread.ticketId, {
+        category: 'refund_request',
+      });
+      expect(categorised).toMatchObject({ status: 'resolved', category: 'refund_request' });
+
+      const prioritised = await updateTicket(agentRequest, thread.ticketId, { priority: 'high' });
+      expect(prioritised).toMatchObject({ priority: 'high', resolvedAt: resolved.resolvedAt });
     } finally {
       await agentRequest.dispose();
     }
+    expect(await fetchTicket(adminRequest, thread.ticketId)).toMatchObject({
+      assignee: { id: agentId, name: SEEDED_AGENT_NAME },
+      status: 'resolved',
+      category: 'refund_request',
+      priority: 'high',
+      resolvedAt: expect.stringMatching(ISO_DATE),
+      // None of these changes is message activity.
+      lastMessageAt: before.lastMessageAt,
+    });
   });
 
   test('rejects an invalid body with 400 and leaves the ticket unchanged', async ({
@@ -629,18 +570,6 @@ test.describe('Ticket assignment API', () => {
 
     for (const body of [
       {},
-      { assigneeId: '' },
-      { assigneeId: '   ' },
-      { assigneeId: 5 },
-      { status: 'pending' },
-      { status: 'Resolved' },
-      { status: null },
-      { category: null },
-      { category: 'billing' },
-      { priority: null },
-      { priority: 'urgent' },
-      { priority: 'High' },
-      { subject: 'Changed' },
       // Strict: one unknown key rejects the whole body, valid fields included.
       { assigneeId: agentId, status: 'closed', priority: 'high', subject: 'Changed' },
     ]) {
@@ -651,32 +580,6 @@ test.describe('Ticket assignment API', () => {
     const after = await fetchTicket(adminRequest, thread.ticketId);
     expect(after).toMatchObject({ status: 'open', category: null, priority: null, assignee: null });
     expect(after).toEqual(before);
-  });
-
-  test('rejects an id that is not a positive 32-bit integer with 400', async ({ adminRequest }) => {
-    for (const id of ['abc', '0', '-1', '1.5', '2147483648']) {
-      const res = await patchTicket(adminRequest, id, { assigneeId: null });
-      expect(res.status(), `PATCH /api/tickets/${id}`).toBe(400);
-    }
-  });
-
-  test('returns 404 for an unknown ticket', async ({ adminRequest }) => {
-    const res = await patchTicket(adminRequest, 2147483647, { assigneeId: null });
-
-    expect(res.status()).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Ticket not found' });
-  });
-
-  test('rejects an unknown user with 400', async ({ request, adminRequest }) => {
-    const thread = await createThread(request, 'patch-unknown-user');
-
-    const res = await patchTicket(adminRequest, thread.ticketId, {
-      assigneeId: `does-not-exist-${Date.now()}`,
-    });
-
-    expect(res.status()).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Assignee not found' });
-    expect((await fetchTicket(adminRequest, thread.ticketId)).assignee).toBeNull();
   });
 
   test('rejects a deleted user with 400', async ({ request, adminRequest }) => {
@@ -745,42 +648,6 @@ test.describe('Ticket assignment on the detail page', () => {
     await expect(row.getByRole('cell').nth(6)).toHaveText('Unassigned');
   });
 
-  test('admins are listed with an "Admin" hint', async ({ request, adminPage: page }) => {
-    const thread = await createThread(request, 'assign-admin-hint');
-
-    await page.goto(`/tickets/${thread.ticketId}`);
-    // Accessible name e.g. "Admin· Admin" (name + hint span).
-    await chooseAssignee(page, new RegExp(`^${SEEDED_ADMIN_NAME}\\s*· Admin$`));
-
-    await expect(assigneeSelect(page)).toContainText(SEEDED_ADMIN_NAME);
-    // Assigned to the signed-in admin now.
-    await expect(assignToMeButton(page)).toHaveCount(0);
-  });
-
-  test('announces saving while the assignment is in flight', async ({
-    request,
-    adminPage: page,
-  }) => {
-    const thread = await createThread(request, 'assign-saving');
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    await page.route(`**/api/tickets/${thread.ticketId}`, async (route) => {
-      if (route.request().method() === 'PATCH') await released;
-      await route.continue();
-    });
-
-    await page.goto(`/tickets/${thread.ticketId}`);
-    await assignToMeButton(page).click();
-
-    const saving = page.getByRole('status').filter({ hasText: 'Saving assignee…' });
-    await expect(saving).toBeAttached();
-    await expect(assignToMeButton(page)).toBeDisabled();
-
-    release();
-    await expect(assigneeSelect(page)).toContainText(SEEDED_ADMIN_NAME);
-    await expect(saving).toHaveCount(0);
-  });
-
   test('a deleted assignee is shown as "(deleted)" and cannot be picked again', async ({
     request,
     adminRequest,
@@ -811,17 +678,6 @@ test.describe('Ticket assignment on the detail page', () => {
 });
 
 test.describe('Ticket status, category and priority API', () => {
-  test('PATCH with a status, category or priority body requires a session', async ({ request }) => {
-    for (const data of [
-      { status: 'resolved' },
-      { category: 'refund_request' },
-      { priority: 'high' },
-    ]) {
-      const res = await request.patch('/api/tickets/1', { data, headers: ORIGIN_HEADER });
-      expect(res.status(), `PATCH ${JSON.stringify(data)}`).toBe(401);
-    }
-  });
-
   test('resolving sets resolvedAt, staying resolved or closing keeps it, reopening clears it', async ({
     request,
     adminRequest,
@@ -858,173 +714,6 @@ test.describe('Ticket status, category and priority API', () => {
       // Status changes aren't message activity.
       lastMessageAt: before.lastMessageAt,
     });
-  });
-
-  test('closing a ticket that was never resolved leaves resolvedAt null', async ({
-    request,
-    adminRequest,
-  }) => {
-    const thread = await createThread(request, 'status-close-open');
-
-    const closed = await updateTicket(adminRequest, thread.ticketId, { status: 'closed' });
-
-    expect(closed).toMatchObject({ status: 'closed', resolvedAt: null });
-  });
-
-  test('a category change persists and touches nothing else', async ({ request, adminRequest }) => {
-    const thread = await createThread(request, 'category-patch');
-    const before = await fetchTicket(adminRequest, thread.ticketId);
-
-    const updated = await updateTicket(adminRequest, thread.ticketId, {
-      category: 'technical_question',
-    });
-
-    expect(updated).toEqual({
-      ...before,
-      category: 'technical_question',
-      updatedAt: expect.stringMatching(ISO_DATE),
-    });
-    expect(await fetchTicket(adminRequest, thread.ticketId)).toEqual(updated);
-
-    const changed = await updateTicket(adminRequest, thread.ticketId, {
-      category: 'refund_request',
-    });
-    expect(changed.category).toBe('refund_request');
-    expect((await fetchTicket(adminRequest, thread.ticketId)).category).toBe('refund_request');
-  });
-
-  test('a priority change persists and touches nothing else', async ({ request, adminRequest }) => {
-    const thread = await createThread(request, 'priority-patch');
-    const before = await fetchTicket(adminRequest, thread.ticketId);
-    expect(before.priority).toBeNull();
-
-    const updated = await updateTicket(adminRequest, thread.ticketId, { priority: 'high' });
-
-    // Everything else, incl. lastMessageAt and resolvedAt, stays as it was.
-    expect(updated).toEqual({
-      ...before,
-      priority: 'high',
-      updatedAt: expect.stringMatching(ISO_DATE),
-    });
-    expect(await fetchTicket(adminRequest, thread.ticketId)).toEqual(updated);
-
-    const lowered = await updateTicket(adminRequest, thread.ticketId, { priority: 'low' });
-    expect(lowered.priority).toBe('low');
-    expect((await fetchTicket(adminRequest, thread.ticketId)).priority).toBe('low');
-  });
-
-  test('a priority change on a resolved ticket keeps its resolvedAt', async ({
-    request,
-    adminRequest,
-  }) => {
-    const thread = await createThread(request, 'priority-resolved');
-    const resolved = await updateTicket(adminRequest, thread.ticketId, { status: 'resolved' });
-
-    const updated = await updateTicket(adminRequest, thread.ticketId, { priority: 'medium' });
-
-    expect(updated).toMatchObject({
-      status: 'resolved',
-      priority: 'medium',
-      resolvedAt: resolved.resolvedAt,
-      lastMessageAt: resolved.lastMessageAt,
-    });
-  });
-
-  test('one body can change assignee, status and category together', async ({
-    request,
-    adminRequest,
-  }) => {
-    const thread = await createThread(request, 'patch-combined');
-    const agentId = await seededUserId(adminRequest, agent.email);
-
-    const ticket = await updateTicket(adminRequest, thread.ticketId, {
-      assigneeId: agentId,
-      status: 'resolved',
-      category: 'general_question',
-    });
-
-    expect(ticket).toMatchObject({
-      assignee: { id: agentId, name: SEEDED_AGENT_NAME },
-      status: 'resolved',
-      category: 'general_question',
-      resolvedAt: expect.stringMatching(ISO_DATE),
-    });
-    expect(await fetchTicket(adminRequest, thread.ticketId)).toEqual(ticket);
-  });
-
-  test('one body can change status, category and priority together', async ({
-    request,
-    adminRequest,
-  }) => {
-    const thread = await createThread(request, 'patch-combined-priority');
-
-    const ticket = await updateTicket(adminRequest, thread.ticketId, {
-      status: 'closed',
-      category: 'technical_question',
-      priority: 'medium',
-    });
-
-    expect(ticket).toMatchObject({
-      status: 'closed',
-      category: 'technical_question',
-      priority: 'medium',
-      // Closed without being resolved first.
-      resolvedAt: null,
-    });
-    expect(await fetchTicket(adminRequest, thread.ticketId)).toEqual(ticket);
-  });
-
-  test('agents can change status and category', async ({ request, adminRequest, playwright }) => {
-    const thread = await createThread(request, 'status-agent');
-    const before = await fetchTicket(adminRequest, thread.ticketId);
-    const agentRequest = await newAgentRequest(playwright);
-    try {
-      const resolved = await updateTicket(agentRequest, thread.ticketId, { status: 'resolved' });
-      expect(resolved).toMatchObject({ status: 'resolved', resolvedAt: expect.any(String) });
-
-      const categorised = await updateTicket(agentRequest, thread.ticketId, {
-        category: 'refund_request',
-      });
-      expect(categorised).toMatchObject({ status: 'resolved', category: 'refund_request' });
-    } finally {
-      await agentRequest.dispose();
-    }
-    expect(await fetchTicket(adminRequest, thread.ticketId)).toMatchObject({
-      status: 'resolved',
-      category: 'refund_request',
-      lastMessageAt: before.lastMessageAt,
-    });
-  });
-
-  test('agents can change the priority', async ({ request, adminRequest, playwright }) => {
-    const thread = await createThread(request, 'priority-agent');
-    const before = await fetchTicket(adminRequest, thread.ticketId);
-    const agentRequest = await newAgentRequest(playwright);
-    try {
-      const updated = await updateTicket(agentRequest, thread.ticketId, { priority: 'high' });
-      expect(updated.priority).toBe('high');
-    } finally {
-      await agentRequest.dispose();
-    }
-    expect(await fetchTicket(adminRequest, thread.ticketId)).toMatchObject({
-      priority: 'high',
-      resolvedAt: null,
-      lastMessageAt: before.lastMessageAt,
-    });
-  });
-
-  test('returns 404 for an unknown ticket with a status, category or priority body', async ({
-    adminRequest,
-  }) => {
-    for (const body of [
-      { status: 'resolved' },
-      { category: 'refund_request' },
-      { priority: 'low' },
-    ]) {
-      const res = await patchTicket(adminRequest, 2147483647, body);
-      expect(res.status(), `PATCH ${JSON.stringify(body)}`).toBe(404);
-      expect(await res.json()).toEqual({ error: 'Ticket not found' });
-    }
   });
 });
 
@@ -1137,167 +826,32 @@ test.describe('Ticket status, category and priority on the detail page', () => {
     await expect(detailTerm(page, 'Resolved')).toHaveCount(0);
   });
 
-  test('closing a resolved ticket keeps its Resolved date', async ({
-    request,
-    adminRequest,
-    adminPage: page,
-  }) => {
-    const thread = await createThread(request, 'status-ui-close');
-    const { resolvedAt } = await updateTicket(adminRequest, thread.ticketId, {
-      status: 'resolved',
-    });
-
-    await page.goto(`/tickets/${thread.ticketId}`);
-    await chooseOption(page, statusSelect(page), 'Closed');
-
-    await expect(statusBadge(page, thread.ticketId)).toHaveText('Closed');
-    await expect(detail(page, 'Resolved').locator('time')).toHaveAttribute(
-      'datetime',
-      resolvedAt ?? '',
-    );
-  });
-
-  test('agent sets the category from "Not set"; it persists after reload', async ({
+  test('agent sets category and priority from "Not set"; both persist after reload', async ({
     request,
     page,
   }) => {
-    const thread = await createThread(request, 'category-ui');
+    const thread = await createThread(request, 'category-priority-ui');
 
     await loginAs(page, agent);
     await page.goto(`/tickets/${thread.ticketId}`);
     await expect(categorySelect(page)).toContainText('Not set');
+    await expect(prioritySelect(page)).toContainText('Not set');
 
     await chooseOption(page, categorySelect(page), 'Refund request');
     await expect(categorySelect(page)).toContainText('Refund request');
     await expect(categorySelect(page)).not.toContainText('Not set');
-
-    await page.reload();
-    await expect(categorySelect(page)).toContainText('Refund request');
-
-    await page.goto(`/tickets${qs({ q: thread.sender.email })}`);
-    await expect(ticketRow(page, thread).getByRole('cell').nth(5)).toHaveText('Refund request');
-  });
-
-  test('agent sets the priority from "Not set" to High; it persists after reload', async ({
-    request,
-    page,
-  }) => {
-    const thread = await createThread(request, 'priority-ui');
-
-    await loginAs(page, agent);
-    await page.goto(`/tickets/${thread.ticketId}`);
-    await expect(prioritySelect(page)).toContainText('Not set');
 
     await chooseOption(page, prioritySelect(page), 'High');
     await expect(prioritySelect(page)).toContainText('High');
     await expect(prioritySelect(page)).not.toContainText('Not set');
 
     await page.reload();
+    await expect(categorySelect(page)).toContainText('Refund request');
     await expect(prioritySelect(page)).toContainText('High');
 
     await page.goto(`/tickets${qs({ q: thread.sender.email })}`);
-    await expect(ticketRow(page, thread).getByRole('cell').nth(4)).toHaveText('High');
-  });
-
-  test('announces saving while the status change is in flight', async ({
-    request,
-    adminPage: page,
-  }) => {
-    const thread = await createThread(request, 'status-saving');
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    await page.route(`**/api/tickets/${thread.ticketId}`, async (route) => {
-      if (route.request().method() === 'PATCH') await released;
-      await route.continue();
-    });
-
-    await page.goto(`/tickets/${thread.ticketId}`);
-    await chooseOption(page, statusSelect(page), 'Resolved');
-
-    const saving = page.getByRole('status').filter({ hasText: 'Saving status…' });
-    await expect(saving).toBeAttached();
-    // The select keeps the server's value until the PATCH answers.
-    await expect(statusSelect(page)).toContainText('Open');
-    await expect(statusSelect(page)).toHaveAttribute('data-disabled');
-
-    release();
-    await expect(statusSelect(page)).toContainText('Resolved');
-    await expect(saving).toHaveCount(0);
-  });
-
-  test('announces saving while the category change is in flight', async ({
-    request,
-    adminPage: page,
-  }) => {
-    const thread = await createThread(request, 'category-saving');
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    await page.route(`**/api/tickets/${thread.ticketId}`, async (route) => {
-      if (route.request().method() === 'PATCH') await released;
-      await route.continue();
-    });
-
-    await page.goto(`/tickets/${thread.ticketId}`);
-    await chooseOption(page, categorySelect(page), 'General question');
-
-    const saving = page.getByRole('status').filter({ hasText: 'Saving category…' });
-    await expect(saving).toBeAttached();
-
-    release();
-    await expect(categorySelect(page)).toContainText('General question');
-    await expect(saving).toHaveCount(0);
-  });
-
-  test('a failed status change shows an error and keeps the old status', async ({
-    request,
-    adminRequest,
-    adminPage: page,
-  }) => {
-    const thread = await createThread(request, 'status-error');
-    await page.route(`**/api/tickets/${thread.ticketId}`, async (route) => {
-      if (route.request().method() === 'PATCH') {
-        await route.fulfill({ status: 500, json: { error: 'Server unavailable' } });
-      } else {
-        await route.continue();
-      }
-    });
-
-    await page.goto(`/tickets/${thread.ticketId}`);
-    await chooseOption(page, statusSelect(page), 'Closed');
-
-    await expect(
-      page
-        .getByRole('alert')
-        .filter({ hasText: 'Could not change the status: Server unavailable' }),
-    ).toBeVisible();
-    await expect(statusSelect(page)).toContainText('Open');
-    await expect(statusBadge(page, thread.ticketId)).toHaveText('Open');
-    expect((await fetchTicket(adminRequest, thread.ticketId)).status).toBe('open');
-  });
-
-  test('a failed priority change shows an error and keeps "Not set"', async ({
-    request,
-    adminRequest,
-    adminPage: page,
-  }) => {
-    const thread = await createThread(request, 'priority-error');
-    await page.route(`**/api/tickets/${thread.ticketId}`, async (route) => {
-      if (route.request().method() === 'PATCH') {
-        await route.fulfill({ status: 500, json: { error: 'Server unavailable' } });
-      } else {
-        await route.continue();
-      }
-    });
-
-    await page.goto(`/tickets/${thread.ticketId}`);
-    await chooseOption(page, prioritySelect(page), 'Low');
-
-    await expect(
-      page
-        .getByRole('alert')
-        .filter({ hasText: 'Could not change the priority: Server unavailable' }),
-    ).toBeVisible();
-    await expect(prioritySelect(page)).toContainText('Not set');
-    expect((await fetchTicket(adminRequest, thread.ticketId)).priority).toBeNull();
+    const row = ticketRow(page, thread);
+    await expect(row.getByRole('cell').nth(4)).toHaveText('High');
+    await expect(row.getByRole('cell').nth(5)).toHaveText('Refund request');
   });
 });

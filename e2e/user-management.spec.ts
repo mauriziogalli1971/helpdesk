@@ -1,9 +1,12 @@
 import type { CreateUserResponse } from '@ticket/shared';
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
-import { admin, agent, expect, loginAs, submitLogin, test } from './fixtures.js';
+import { expect, loginAs, submitLogin, test } from './fixtures.js';
 
 // Happy paths for admin user management, driven through the UI the way an admin
-// uses it. Error, validation and authorization cases live in users.spec.ts.
+// uses it: create (and sign in as the new agent), update details and password (old one stops
+// working), soft delete + "Show deleted users", one full lifecycle.
+// API errors and session revocation: users.spec.ts.
+// Unit/component tests cover: rendering the users list (rows, roles, dates, actions).
 // Never edit or delete the seeded admin/agent: other specs sign in as them.
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -112,49 +115,6 @@ test.describe('User management (admin happy paths)', () => {
 
     // `page` is a separate, signed-out browser context.
     await loginAs(page, user);
-  });
-
-  test('read: the list shows each user with their details and actions', async ({
-    adminPage,
-    adminRequest,
-  }) => {
-    const created = await createUser(adminRequest, 'read');
-    // Seed names from apps/api/prisma/seed.ts; Better Auth stores emails lowercased.
-    const expected = [
-      { name: 'Admin', email: admin.email.toLowerCase(), role: 'Admin', canDelete: false },
-      { name: 'Agent', email: agent.email.toLowerCase(), role: 'Agent', canDelete: true },
-      { name: created.name, email: created.email, role: 'Agent', canDelete: true },
-    ];
-
-    await adminPage.goto('/users');
-    const table = adminPage.getByRole('table', { name: 'Users' });
-    await expect(table.getByRole('columnheader')).toHaveText([
-      'Name',
-      'Email',
-      'Role',
-      'Created',
-      'Updated',
-      'Actions',
-    ]);
-
-    for (const user of expected) {
-      const row = userRow(adminPage, user.email);
-      await expect(row.getByRole('cell')).toHaveText([
-        user.name,
-        user.email,
-        user.role,
-        /\S/,
-        /\S/,
-        user.canDelete ? 'EditDelete' : 'Edit',
-      ]);
-      await expectDates(row);
-      await expect(
-        row.getByRole('button', { name: `Edit ${user.name}`, exact: true }),
-      ).toBeVisible();
-      await expect(
-        row.getByRole('button', { name: `Delete ${user.name}`, exact: true }),
-      ).toHaveCount(user.canDelete ? 1 : 0);
-    }
   });
 
   test('update: changing name, email and role is reflected in the row', async ({

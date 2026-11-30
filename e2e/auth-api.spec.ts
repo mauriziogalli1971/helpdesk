@@ -1,5 +1,9 @@
 import { admin, agent, apiStorageState, expect, ORIGIN_HEADER, test, WEB_URL } from './fixtures.js';
 
+// Better Auth's HTTP endpoints against the real server: get-session and protected endpoints
+// without a session, sign-in (role in the response, same 401 for wrong password / unknown email,
+// untrusted Origin rejected), sign-up disabled, and the role can't be changed via update-user.
+// Unit/component tests cover: none of this (every case needs the real auth server).
 // Note: Better Auth rate limiting is disabled outside production (auth.ts), so it
 // is intentionally not covered here.
 

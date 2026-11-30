@@ -149,10 +149,28 @@ describe('sendReply', () => {
 });
 
 describe('createReplySchema', () => {
-  it('rejects blank and oversized bodies and unknown keys', () => {
-    expect(createReplySchema.safeParse({ body: '   ' }).success).toBe(false);
-    expect(createReplySchema.safeParse({ body: 'x'.repeat(20_001) }).success).toBe(false);
-    expect(createReplySchema.safeParse({ body: 'Hi', status: 'closed' }).success).toBe(false);
-    expect(createReplySchema.safeParse({ body: 'Hi', resolve: 'yes' }).success).toBe(false);
+  it('trims the body and defaults to not resolving', () => {
+    expect(createReplySchema.parse({ body: '  Hi  ' })).toEqual({ body: 'Hi' });
+    expect(createReplySchema.parse({ body: 'Hi', resolve: true })).toEqual({
+      body: 'Hi',
+      resolve: true,
+    });
+  });
+
+  it('accepts a body of exactly 20 000 characters', () => {
+    expect(createReplySchema.safeParse({ body: 'x'.repeat(20_000) }).success).toBe(true);
+  });
+
+  it.each([
+    ['an empty object', {}],
+    ['an empty body', { body: '' }],
+    ['a whitespace-only body', { body: '   \n\t ' }],
+    ['a non-string body', { body: 42 }],
+    ['an oversized body', { body: 'x'.repeat(20_001) }],
+    ['an unknown key', { body: 'Hi', status: 'closed' }],
+    ['a string resolve', { body: 'Hi', resolve: 'true' }],
+    ['a numeric resolve', { body: 'Hi', resolve: 1 }],
+  ])('rejects %s', (_name, input) => {
+    expect(createReplySchema.safeParse(input).success).toBe(false);
   });
 });
