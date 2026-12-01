@@ -42,6 +42,7 @@
 
 - **Claude API** — Haiku 5.5 for classification and summaries, Sonnet 5.5 for draft replies
 - **Voyage AI** for embeddings
+- **OpenAI via the Vercel AI SDK** (`ai` + `@ai-sdk/openai`) — `gpt-6-luna` (reasoning `none`) for the reply composer's "Polish" button
 
 ## Integrations
 

@@ -1,13 +1,14 @@
-import { useId, type KeyboardEvent } from 'react';
-import { useForm } from 'react-hook-form';
+import { useId, useState, type KeyboardEvent } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { Sparkles } from 'lucide-react';
 import { createReplySchema, TicketStatus, type TicketDetail } from '@ticket/shared';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { LoadingStatus } from '@/components/PageSkeleton';
-import { useCreateReply } from '@/hooks/use-tickets';
+import { useCreateReply, usePolishReply } from '@/hooks/use-tickets';
 
 const replyBodySchema = createReplySchema.pick({ body: true });
 
@@ -19,6 +20,8 @@ interface ReplyFormValues {
  * Composer under a ticket's thread: emails the reply to the student and adds it to the
  * thread. "Send & resolve" (open tickets only) also resolves the ticket. Ctrl/⌘+Enter sends.
  * On failure the text stays so nothing is lost. Closed tickets can't be answered.
+ * "Polish" rewrites the draft with the AI (nothing is sent); "Undo polish" restores the
+ * agent's own text until they edit the polished one.
  */
 export function ReplyForm({
   ticket,
@@ -27,15 +30,21 @@ export function ReplyForm({
 }) {
   const id = useId();
   const reply = useCreateReply(String(ticket.id));
+  const polish = usePolishReply(String(ticket.id));
+  /** The last polish: the agent's draft and what replaced it (for "Undo polish"). */
+  const [polished, setPolished] = useState<{ before: string; after: string } | null>(null);
   const {
     register,
     handleSubmit,
     reset,
+    setValue,
+    control,
     formState: { errors },
   } = useForm<ReplyFormValues>({
     resolver: zodResolver(replyBodySchema),
     defaultValues: { body: '' },
   });
+  const draft = useWatch({ control, name: 'body' });
 
   if (ticket.status === TicketStatus.Closed) {
     return (
@@ -44,16 +53,35 @@ export function ReplyForm({
   }
 
   const sending = reply.isPending;
+  const polishing = polish.isPending;
+  const busy = sending || polishing;
   const send = (resolve: boolean) =>
-    handleSubmit(({ body }) =>
+    handleSubmit(({ body }) => {
+      polish.reset();
       reply.mutate(
         { body, ...(resolve && { resolve: true }) },
         { onSuccess: () => reset({ body: '' }) },
-      ),
-    );
+      );
+    });
+
+  const polishDraft = handleSubmit(({ body: before }) => {
+    reply.reset();
+    polish.mutate(before, {
+      onSuccess: (after) => {
+        setValue('body', after, { shouldDirty: true });
+        setPolished({ before, after });
+      },
+    });
+  });
+  const undoPolish = () => {
+    if (!polished) return;
+    setValue('body', polished.before, { shouldDirty: true });
+    setPolished(null);
+  };
+  const canUndo = polished !== null && draft === polished.after;
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !sending) {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !busy) {
       event.preventDefault();
       event.currentTarget.form?.requestSubmit();
     }
@@ -69,9 +97,10 @@ export function ReplyForm({
       onSubmit={send(false)}
       noValidate
       className="grid gap-2"
-      aria-busy={sending}
+      aria-busy={busy}
     >
       {sending && <LoadingStatus label="Sending reply…" />}
+      {polishing && <LoadingStatus label="Polishing reply…" />}
       <Label id={`${id}-label`} htmlFor={id}>
         Reply
       </Label>
@@ -82,7 +111,7 @@ export function ReplyForm({
         placeholder="Write your reply…"
         aria-invalid={!!error}
         aria-describedby={[hintId, error && errorId].filter(Boolean).join(' ')}
-        readOnly={sending}
+        readOnly={busy}
         onKeyDown={onKeyDown}
         {...register('body')}
       />
@@ -94,18 +123,38 @@ export function ReplyForm({
           {error}
         </p>
       )}
+      {polish.isError && (
+        <Alert variant="destructive">
+          <AlertDescription>Could not polish the reply: {polish.error.message}</AlertDescription>
+        </Alert>
+      )}
       {reply.isError && (
         <Alert variant="destructive">
           <AlertDescription>Could not send the reply: {reply.error.message}</AlertDescription>
         </Alert>
       )}
       <div className="flex flex-wrap justify-end gap-2">
+        {canUndo && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="mr-auto"
+            disabled={busy}
+            onClick={undoPolish}
+          >
+            Undo polish
+          </Button>
+        )}
         {ticket.status === TicketStatus.Open && (
-          <Button type="button" variant="outline" disabled={sending} onClick={send(true)}>
+          <Button type="button" variant="outline" disabled={busy} onClick={send(true)}>
             Send &amp; resolve
           </Button>
         )}
-        <Button type="submit" disabled={sending}>
+        <Button type="button" variant="outline" disabled={busy} onClick={polishDraft}>
+          <Sparkles aria-hidden="true" />
+          {polishing ? 'Polishing…' : 'Polish'}
+        </Button>
+        <Button type="submit" disabled={busy}>
           Send reply
         </Button>
       </div>

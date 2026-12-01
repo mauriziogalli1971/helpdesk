@@ -11,6 +11,7 @@ import type {
   GetTicketResponse,
   ListTicketsQuery,
   ListTicketsResponse,
+  PolishReplyResponse,
   TicketDetail,
   UpdateTicketInput,
   UpdateTicketResponse,
@@ -89,5 +90,19 @@ export function useCreateReply(id: string) {
         jsonRequest('POST', input),
       ).then((r) => r.ticket),
     onSuccess: (ticket: TicketDetail) => ticketSaved(queryClient, id, ticket),
+  });
+}
+
+/**
+ * Rewrites a draft reply on ticket `id` with the AI (grammar, clarity, tone, greeting the
+ * student and signing as the agent); stores and sends nothing.
+ */
+export function usePolishReply(id: string) {
+  return useMutation({
+    mutationFn: (body: string) =>
+      apiFetch<PolishReplyResponse>(
+        `/tickets/${encodeURIComponent(id)}/polish-reply`,
+        jsonRequest('POST', { body }),
+      ).then((r) => r.body),
   });
 }

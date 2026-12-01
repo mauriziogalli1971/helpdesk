@@ -104,6 +104,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [x] 6.8 Create new ticket or append message to the existing one _(replies to closed tickets start a new ticket)_
 - [x] 6.9 Ignore auto-replies (`Auto-Submitted`) and duplicate `Message-ID`s
 - [x] 6.10 Frontend: reply composer on ticket detail _(`ReplyForm`: Send reply / Send & resolve)_
+- [x] 6.10a "Polish" button in the reply composer: rewrites the draft with OpenAI `gpt-6-luna` via the Vercel AI SDK _(`POST /api/tickets/:id/polish-reply`; greets the student, signs as the agent; Undo polish; 503 without `OPENAI_API_KEY`)_
 - [ ] 6.11 Frontend: "Simulate inbound email" admin page (posts webhook-shaped payload)
 - [ ] 6.12 Tests: threading logic, duplicate handling, webhook auth _(unit: `parse-inbound.test.ts`, `services/inbound-email.test.ts`, `middleware/require-basic-auth.test.ts`; E2E `email-intake.spec.ts` keeps the end-to-end webhook flow; DB-level integration tests wait for 3.14a)_
 

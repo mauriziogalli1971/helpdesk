@@ -24,6 +24,9 @@ const envSchema = z
     POSTMARK_MESSAGE_STREAM: z.string().min(1).default('outbound'),
     // From address of replies (a confirmed Postmark sender signature) and Message-ID domain.
     SUPPORT_EMAIL: optional(z.email()),
+    // Reply polishing (OpenAI via the AI SDK). Without a key, POST /api/tickets/:id/polish-reply → 503.
+    OPENAI_API_KEY: optional(z.string().trim().min(1)),
+    OPENAI_MODEL: z.string().trim().min(1).default('gpt-6-luna'),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;

@@ -19,8 +19,11 @@ import { POSTMARK_WEBHOOK_PASSWORD, POSTMARK_WEBHOOK_USER } from './webhook-cred
 // Not covered: the 502 "Could not send the email" path with a real Postmark failure, and
 // threading through `In-Reply-To` = the reply's Message-ID — the API never exposes
 // `emailMessageId`, so the round-trip uses the `[#id]` subject token instead.
+// Reply polishing (`POST /api/tickets/:id/polish-reply`): wiring only — 401 without a session,
+// 503 with one on a real ticket (E2E runs without OPENAI_API_KEY, so OpenAI is never called).
 // Unit/component tests cover: 404 / 409 closed, `resolve` and `resolvedAt` rules, the reply form
-// (Send & resolve, Ctrl/⌘+Enter, blank reply, hint, closed-ticket note, sending and error states).
+// (Send & resolve, Ctrl/⌘+Enter, blank reply, hint, closed-ticket note, sending and error states,
+// Polish / Undo polish); `apps/api` unit tests cover the polishing prompt, 502 and 503 rules.
 
 const WEBHOOK_PATH = '/api/webhooks/postmark';
 
@@ -322,5 +325,23 @@ test.describe('Reply form on the ticket detail page', () => {
     await expect(replyBox(page)).toHaveValue('');
     await expect(statusBadge(page, thread.ticketId)).toHaveText('Open');
     expect(lastMessage(await fetchTicket(adminRequest, thread.ticketId))?.body).toBe(text);
+  });
+});
+
+test.describe('Reply polishing API', () => {
+  const polish = (request: APIRequestContext, id: number, body: unknown) =>
+    request.post(`/api/tickets/${id}/polish-reply`, { data: body });
+
+  test('POST /api/tickets/:id/polish-reply requires a session', async ({ request }) => {
+    expect((await polish(request, 1, { body: 'hi' })).status()).toBe(401);
+  });
+
+  test('answers 503 when no OpenAI key is configured', async ({ request, adminRequest }) => {
+    const thread = await createThread(request, 'polish-503');
+
+    const res = await polish(adminRequest, thread.ticketId, { body: 'hi, ur refund is sent' });
+
+    expect(res.status()).toBe(503);
+    expect(await res.json()).toMatchObject({ error: 'Reply polishing is not configured' });
   });
 });

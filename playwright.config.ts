@@ -47,6 +47,8 @@ export default defineConfig({
         WEB_ORIGIN: WEB_URL,
         POSTMARK_WEBHOOK_USER,
         POSTMARK_WEBHOOK_PASSWORD,
+        // Never call OpenAI from E2E (even with a key in the shell): polishing answers 503.
+        OPENAI_API_KEY: '',
         SEED_ADMIN_EMAIL: requireEnv('SEED_ADMIN_EMAIL'),
         SEED_ADMIN_PASSWORD: requireEnv('SEED_ADMIN_PASSWORD'),
         SEED_AGENT_EMAIL: requireEnv('SEED_AGENT_EMAIL'),

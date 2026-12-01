@@ -11,6 +11,7 @@ import {
   type Assignee,
   type GetTicketResponse,
   type ListAssigneesResponse,
+  type PolishReplyResponse,
   type TicketDetail,
 } from '@ticket/shared';
 import { renderWithRouter } from '@/test/render';
@@ -516,22 +517,19 @@ describe('TicketDetailPage status and category', () => {
   it.each([
     ['Priority', 'priority', 'High'],
     ['Category', 'category', 'Refund request'],
-  ])(
-    'keeps "Not set" and shows the error when the %s change fails',
-    async (name, noun, option) => {
-      serveTicket({ ...ticket, category: null, priority: null }, () =>
-        Response.json({ error: 'Something broke' }, { status: 400 }),
-      );
-      renderPage();
+  ])('keeps "Not set" and shows the error when the %s change fails', async (name, noun, option) => {
+    serveTicket({ ...ticket, category: null, priority: null }, () =>
+      Response.json({ error: 'Something broke' }, { status: 400 }),
+    );
+    renderPage();
 
-      await choose(name, option);
+    await choose(name, option);
 
-      expect(await screen.findByRole('alert')).toHaveTextContent(
-        `Could not change the ${noun}: Something broke`,
-      );
-      expect(screen.getByRole('combobox', { name })).toHaveTextContent('Not set');
-    },
-  );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `Could not change the ${noun}: Something broke`,
+    );
+    expect(screen.getByRole('combobox', { name })).toHaveTextContent('Not set');
+  });
 });
 
 describe('TicketDetailPage reply', () => {
@@ -703,6 +701,95 @@ describe('TicketDetailPage reply', () => {
     expect(screen.getByRole('button', { name: 'Send reply' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Send & resolve' })).toBeDisabled();
     expect(replyBox()).toHaveAttribute('readonly');
+  });
+
+  describe('Polish', () => {
+    const DRAFT = 'hi, ur refund is sent';
+    const POLISHED = 'Hi, your refund has been sent.';
+    const servePolish = (polish: Handler) =>
+      serve({
+        'GET /api/tickets/7': () =>
+          Response.json({ ticket: openTicket } satisfies GetTicketResponse),
+        'GET /api/assignees': () => Response.json({ assignees } satisfies ListAssigneesResponse),
+        'POST /api/tickets/7/polish-reply': polish,
+      });
+    const polishBodies = (fetchMock: ReturnType<typeof serve>) =>
+      fetchMock.mock.calls
+        .filter(([url]) => String(url) === '/api/tickets/7/polish-reply')
+        .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+    const typeDraft = async (value: string) =>
+      fireEvent.change(await screen.findByRole('textbox', { name: 'Reply' }), {
+        target: { value },
+      });
+
+    it('replaces the draft with the polished text and can undo it', async () => {
+      const fetchMock = servePolish(() =>
+        Response.json({ body: POLISHED } satisfies PolishReplyResponse),
+      );
+      renderPage();
+
+      await typeDraft(DRAFT);
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+
+      await waitFor(() => expect(replyBox()).toHaveValue(POLISHED));
+      expect(polishBodies(fetchMock)).toEqual([{ body: DRAFT }]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Undo polish' }));
+      expect(replyBox()).toHaveValue(DRAFT);
+      expect(screen.queryByRole('button', { name: 'Undo polish' })).not.toBeInTheDocument();
+    });
+
+    it('drops "Undo polish" once the polished text is edited', async () => {
+      servePolish(() => Response.json({ body: POLISHED } satisfies PolishReplyResponse));
+      renderPage();
+
+      await typeDraft(DRAFT);
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+      await screen.findByRole('button', { name: 'Undo polish' });
+
+      fireEvent.change(replyBox(), { target: { value: `${POLISHED} Thanks!` } });
+      expect(screen.queryByRole('button', { name: 'Undo polish' })).not.toBeInTheDocument();
+    });
+
+    it('does not polish a blank draft', async () => {
+      const fetchMock = servePolish(() => Response.json({ body: POLISHED }));
+      renderPage();
+
+      await typeDraft('   ');
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+
+      expect(await screen.findByText('Write a reply first')).toBeInTheDocument();
+      expect(polishBodies(fetchMock)).toEqual([]);
+    });
+
+    it('keeps the draft and shows the error when polishing fails', async () => {
+      servePolish(() =>
+        Response.json({ error: 'Reply polishing is not configured' }, { status: 503 }),
+      );
+      renderPage();
+
+      await typeDraft(DRAFT);
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not polish the reply: Reply polishing is not configured',
+      );
+      expect(replyBox()).toHaveValue(DRAFT);
+    });
+
+    it('locks the form and announces it while polishing', async () => {
+      servePolish(() => new Promise<Response>(() => {}));
+      renderPage();
+
+      await typeDraft(DRAFT);
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+
+      expect(await screen.findByRole('status')).toHaveTextContent('Polishing reply…');
+      expect(screen.getByRole('button', { name: 'Polishing…' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Send reply' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Send & resolve' })).toBeDisabled();
+      expect(replyBox()).toHaveAttribute('readonly');
+    });
   });
 
   it('names the recipient and offers no "Send & resolve" on a resolved ticket', async () => {
