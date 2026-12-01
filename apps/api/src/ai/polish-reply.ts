@@ -1,10 +1,8 @@
-import { createOpenAI, type OpenAILanguageModelResponsesOptions } from '@ai-sdk/openai';
-import { generateText } from 'ai';
 import { MAX_REPLY_LENGTH } from '@ticket/shared';
 import { prisma } from '../db/prisma.js';
-import { env } from '../env.js';
 import { HttpError } from '../errors.js';
-import { logger } from '../logger.js';
+import { generateOpenAIText } from './openai.js';
+import { promptName } from './prompt.js';
 
 const INSTRUCTIONS = `You edit replies that support agents write to students of an online school before they are emailed.
 
@@ -22,25 +20,6 @@ Reply with the polished text only, without the tags or any comment.`;
 
 /** Generous: the polished text stays close to the draft's length (≤ 20 000 characters). */
 const MAX_OUTPUT_TOKENS = 8_000;
-const TIMEOUT_MS = 20_000;
-
-/** Longest name passed to the model (the student's comes from a hostile email header). */
-const MAX_NAME_LENGTH = 100;
-
-/**
- * Makes a display name safe to put inside the prompt's tags: no control characters or angle
- * brackets (can't close a tag), whitespace collapsed, capped. An email address (the intake's
- * fallback when the sender gave no name) counts as no name.
- */
-export function promptName(name: string): string {
-  const clean = name
-    .replace(/[\p{Cc}<>]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, MAX_NAME_LENGTH)
-    .trim();
-  return clean.includes('@') ? '' : clean;
-}
 
 export interface PolishNames {
   /** The ticket's student (greeting); may be empty. */
@@ -54,43 +33,20 @@ export interface PolishNames {
  * greeting and sign-off) and returns it for the agent to review. 503 without `OPENAI_API_KEY`;
  * 502 when the model fails or returns nothing usable. Never logs the draft or the result.
  */
-export async function polishReply(draft: string, names: PolishNames): Promise<string> {
-  if (!env.OPENAI_API_KEY) {
-    throw new HttpError(503, 'Reply polishing is not configured');
-  }
-  const openai = createOpenAI({ apiKey: env.OPENAI_API_KEY });
-
-  let text: string;
-  try {
-    ({ text } = await generateText({
-      model: openai(env.OPENAI_MODEL),
-      instructions: INSTRUCTIONS,
-      prompt: [
-        `<student_name>${promptName(names.studentName)}</student_name>`,
-        `<agent_name>${promptName(names.agentName)}</agent_name>`,
-        `<draft>\n${draft}\n</draft>`,
-      ].join('\n'),
-      reasoning: 'none',
-      maxOutputTokens: MAX_OUTPUT_TOKENS,
-      maxRetries: 1,
-      timeout: TIMEOUT_MS,
-      providerOptions: {
-        // Not stored: drafts contain student data (calls don't appear in the dashboard's Logs).
-        openai: { store: false } satisfies OpenAILanguageModelResponsesOptions,
-      },
-    }));
-  } catch (err) {
-    const { name, statusCode } = err as { name?: string; statusCode?: number };
-    logger.error({ openai: { name, statusCode } }, 'Reply polishing failed');
-    throw new HttpError(502, 'Could not polish the reply');
-  }
-
-  const polished = text.trim();
-  if (!polished || polished.length > MAX_REPLY_LENGTH) {
-    logger.error({ openai: { length: polished.length } }, 'Reply polishing returned unusable text');
-    throw new HttpError(502, 'Could not polish the reply');
-  }
-  return polished;
+export function polishReply(draft: string, names: PolishNames): Promise<string> {
+  return generateOpenAIText({
+    instructions: INSTRUCTIONS,
+    prompt: [
+      `<student_name>${promptName(names.studentName)}</student_name>`,
+      `<agent_name>${promptName(names.agentName)}</agent_name>`,
+      `<draft>\n${draft}\n</draft>`,
+    ].join('\n'),
+    maxOutputTokens: MAX_OUTPUT_TOKENS,
+    maxLength: MAX_REPLY_LENGTH,
+    feature: 'Reply polishing',
+    notConfiguredMessage: 'Reply polishing is not configured',
+    failedMessage: 'Could not polish the reply',
+  });
 }
 
 /**

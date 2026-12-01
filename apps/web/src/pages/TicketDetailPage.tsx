@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { ArrowLeft } from 'lucide-react';
 import { AssigneeSelect } from '@/components/AssigneeSelect';
+import { ConversationSummary } from '@/components/ConversationSummary';
 import { ReplyForm } from '@/components/ReplyForm';
 import { TicketFieldSelect } from '@/components/TicketFieldSelect';
 import { TextLink } from '@/components/TextLink';
@@ -100,6 +101,8 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
         </div>
         <h1 className="text-2xl font-semibold break-words">{ticket.subject}</h1>
       </header>
+
+      <ConversationSummary key={ticket.id} ticketId={ticket.id} />
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
         <section aria-labelledby="messages-heading" className="flex flex-col gap-4">

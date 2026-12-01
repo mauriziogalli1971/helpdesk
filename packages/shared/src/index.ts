@@ -11,5 +11,6 @@ export * from './ticket-list.js';
 export * from './ticket-updates.js';
 export * from './replies.js';
 export * from './polish.js';
+export * from './summaries.js';
 export * from './assignees.js';
 export * from './webhooks.js';

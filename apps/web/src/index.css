@@ -45,6 +45,8 @@
   --color-destructive: var(--destructive);
 
   --color-success: var(--success);
+  --color-ai: var(--ai);
+  --color-info: var(--info);
 
   --color-accent-foreground: var(--accent-foreground);
 
@@ -121,6 +123,10 @@
   --destructive: oklch(0.577 0.245 27.325);
 
   --success: oklch(0.527 0.154 150.069);
+  /* AI-generated content (the ticket summary card): violet. */
+  --ai: oklch(0.541 0.281 293.009);
+  /* Informational notices (Alert `info` variant): blue. */
+  --info: oklch(0.546 0.245 262.881);
 
   --border: oklch(0.922 0 0);
 
@@ -189,6 +195,8 @@
   --destructive: oklch(0.704 0.191 22.216);
 
   --success: oklch(0.792 0.209 151.711);
+  --ai: oklch(0.702 0.183 293.541);
+  --info: oklch(0.707 0.165 254.624);
 
   --border: oklch(1 0 0 / 10%);
 

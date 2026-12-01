@@ -26,6 +26,9 @@ import { POSTMARK_WEBHOOK_PASSWORD, POSTMARK_WEBHOOK_USER } from './webhook-cred
 // status, `resolvedAt` set / kept / cleared across requests), the list's assignee / status /
 // category / priority filters on real data, and the detail page's selects persisting across
 // reloads.
+// Conversation summary (`GET /api/tickets/:id/summary`): wiring only — 401 without a session,
+// 503 with one on a real ticket (E2E runs without OPENAI_API_KEY, so OpenAI is never called),
+// and the detail page's "Summary" region showing the not-configured note.
 // The DB is reset once per run and shared with other specs: every test creates its own ticket
 // through the Postmark webhook (unique sender, unique ids) and scopes list lookups with `?q=`.
 // Users created here are unique per test and are the only ones deleted (never the seeded ones).
@@ -34,6 +37,8 @@ import { POSTMARK_WEBHOOK_PASSWORD, POSTMARK_WEBHOOK_USER } from './webhook-cred
 // assignee, the assignees list shape and order, combined PATCH bodies and per-field `resolvedAt`
 // rules (closing, priority changes), the detail page's loading / not-found / direct back link,
 // the "· Admin" hint, saving and error states of every select, and the Resolved date on close.
+// Summary prompt, escaping and 404 / 502 / 503 rules: apps/api/src/ai/summarize-ticket.test.ts;
+// its UI states (loading, error, Regenerate): apps/web/src/components/ConversationSummary.test.tsx.
 
 const WEBHOOK_PATH = '/api/webhooks/postmark';
 
@@ -420,6 +425,24 @@ test.describe('Ticket detail API', () => {
   });
 });
 
+test.describe('Conversation summary API', () => {
+  const summary = (request: APIRequestContext, id: number) =>
+    request.get(`/api/tickets/${id}/summary`);
+
+  test('GET /api/tickets/:id/summary requires a session', async ({ request }) => {
+    expect((await summary(request, 1)).status()).toBe(401);
+  });
+
+  test('answers 503 when no OpenAI key is configured', async ({ request, adminRequest }) => {
+    const thread = await createThread(request, 'summary-503');
+
+    const res = await summary(adminRequest, thread.ticketId);
+
+    expect(res.status()).toBe(503);
+    expect(await res.json()).toMatchObject({ error: 'Ticket summaries are not configured' });
+  });
+});
+
 test.describe('Ticket detail page', () => {
   test('admin opens a ticket by clicking its row and sees the thread and details', async ({
     request,
@@ -435,6 +458,10 @@ test.describe('Ticket detail page', () => {
 
     await expect(page).toHaveURL(`/tickets/${thread.ticketId}`);
     await expectThreadShown(page, thread);
+    // E2E runs without OPENAI_API_KEY: the summary endpoint answers 503.
+    await expect(page.getByRole('region', { name: 'AI summary' })).toContainText(
+      'AI summaries are not configured.',
+    );
   });
 
   test('a ctrl/cmd-click on a non-link cell does not open the ticket', async ({

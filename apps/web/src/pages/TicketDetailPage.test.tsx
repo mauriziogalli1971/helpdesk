@@ -9,6 +9,7 @@ import {
   Role,
   TicketStatus,
   type Assignee,
+  type ConversationSummaryResponse,
   type GetTicketResponse,
   type ListAssigneesResponse,
   type PolishReplyResponse,
@@ -87,10 +88,18 @@ const assignees: Assignee[] = [
 
 type Handler = (init: RequestInit | undefined) => Response | Promise<Response>;
 
-/** Answers fetch by `METHOD path`; unknown routes → 404. Returns the mock to inspect calls. */
+/**
+ * Answers fetch by `METHOD path`; unknown routes → 404. The AI summary answers 503 (not
+ * configured: no status or alert) unless a test serves it. Returns the mock to inspect calls.
+ */
 function serve(routes: Record<string, Handler>) {
+  const all: Record<string, Handler> = {
+    'GET /api/tickets/7/summary': () =>
+      Response.json({ error: 'Ticket summaries are not configured' }, { status: 503 }),
+    ...routes,
+  };
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-    const handler = routes[`${init?.method ?? 'GET'} ${String(url)}`];
+    const handler = all[`${init?.method ?? 'GET'} ${String(url)}`];
     return handler ? handler(init) : Response.json({ error: 'Not found' }, { status: 404 });
   });
 }
@@ -118,6 +127,13 @@ const patchBodies = (fetchMock: ReturnType<typeof serve>) =>
   fetchMock.mock.calls
     .filter(([, init]) => init?.method === 'PATCH')
     .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+
+/**
+ * Waits for a status announcing `text`. Matched by text because the AI summary may have its
+ * own status ("Summarizing conversation…") on the page at the same time.
+ */
+const findStatus = (text: string) =>
+  waitFor(() => expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain(text));
 
 const assigneeSelect = () => screen.getByRole('combobox', { name: 'Assignee' });
 
@@ -185,6 +201,29 @@ describe('TicketDetailPage', () => {
       '2026-11-20T09:00:00.000Z',
       '2026-11-21T10:30:00.000Z',
     ]);
+  });
+
+  it('shows an AI summary of the conversation above the messages', async () => {
+    serve({
+      'GET /api/tickets/7': () => Response.json({ ticket } satisfies GetTicketResponse),
+      'GET /api/assignees': () => Response.json({ assignees } satisfies ListAssigneesResponse),
+      'GET /api/tickets/7/summary': () =>
+        Response.json({
+          summary: 'The student cannot log in; a password reset was suggested.',
+        } satisfies ConversationSummaryResponse),
+    });
+    renderPage();
+
+    const summary = await screen.findByRole('region', { name: 'AI summary' });
+    expect(
+      await within(summary).findByText(
+        'The student cannot log in; a password reset was suggested.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      summary.compareDocumentPosition(screen.getByRole('region', { name: 'Messages' })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it('hides the Resolved date for tickets that were never resolved', async () => {
@@ -341,7 +380,7 @@ describe('TicketDetailPage assignee', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Assign to me' }));
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Saving assignee…');
+    await findStatus('Saving assignee…');
     expect(assigneeSelect()).toHaveAttribute('data-disabled');
     expect(screen.getByRole('button', { name: 'Assign to me' })).toBeDisabled();
   });
@@ -458,7 +497,7 @@ describe('TicketDetailPage status and category', () => {
 
     await choose('Category', 'General question');
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Saving category…');
+    await findStatus('Saving category…');
     expect(screen.getByRole('combobox', { name: 'Category' })).toHaveAttribute('data-disabled');
   });
 
@@ -495,7 +534,7 @@ describe('TicketDetailPage status and category', () => {
 
     await choose('Status', 'Open');
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Saving status…');
+    await findStatus('Saving status…');
     const select = screen.getByRole('combobox', { name: 'Status' });
     expect(select).toHaveTextContent('Resolved');
     expect(select).toHaveAttribute('data-disabled');
@@ -508,7 +547,7 @@ describe('TicketDetailPage status and category', () => {
 
     await choose('Priority', 'Low');
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Saving priority…');
+    await findStatus('Saving priority…');
     const select = screen.getByRole('combobox', { name: 'Priority' });
     expect(select).toHaveTextContent('High');
     expect(select).toHaveAttribute('data-disabled');
@@ -602,8 +641,10 @@ describe('TicketDetailPage reply', () => {
 
     await waitFor(() => expect(detailValue('Resolved')).toBeInTheDocument());
     expect(postBodies(fetchMock)).toEqual([{ body: 'Fixed.', resolve: true }]);
-    // Resolved now, so only plain "Send reply" is left.
+    // Resolved tickets can still be answered: the form stays, without "Send & resolve".
+    await waitFor(() => expect(replyBox()).toHaveValue(''));
     expect(screen.queryByRole('button', { name: 'Send & resolve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('note', { name: 'Replying is not allowed' })).not.toBeInTheDocument();
   });
 
   it('sends with Ctrl+Enter', async () => {
@@ -697,7 +738,7 @@ describe('TicketDetailPage reply', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Sending reply…');
+    await findStatus('Sending reply…');
     expect(screen.getByRole('button', { name: 'Send reply' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Send & resolve' })).toBeDisabled();
     expect(replyBox()).toHaveAttribute('readonly');
@@ -784,7 +825,7 @@ describe('TicketDetailPage reply', () => {
       await typeDraft(DRAFT);
       fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
 
-      expect(await screen.findByRole('status')).toHaveTextContent('Polishing reply…');
+      await findStatus('Polishing reply…');
       expect(screen.getByRole('button', { name: 'Polishing…' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Send reply' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Send & resolve' })).toBeDisabled();
@@ -878,7 +919,7 @@ describe('TicketDetailPage reply', () => {
 
       await typeDraft(DRAFT);
       fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
-      await screen.findByRole('status');
+      await findStatus('Polishing reply…');
       fireEvent.keyDown(replyBox(), { key: 'Enter', ctrlKey: true });
       // Submitting is async (the resolver validates first): give a send time to start.
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -948,8 +989,8 @@ describe('TicketDetailPage reply', () => {
     });
   });
 
-  it('names the recipient and offers no "Send & resolve" on a resolved ticket', async () => {
-    serveReply(ticket);
+  it('names the recipient in the hint', async () => {
+    serveReply(openTicket);
     renderPage();
 
     await screen.findByRole('textbox', { name: 'Reply' });
@@ -957,16 +998,43 @@ describe('TicketDetailPage reply', () => {
     expect(replyBox()).toHaveAccessibleDescription(
       'Emailed to Stu Dent <stu@example.com>. Ctrl/⌘+Enter to send.',
     );
-    expect(screen.queryByRole('button', { name: 'Send & resolve' })).not.toBeInTheDocument();
   });
 
-  it('replaces the form with a note on a closed ticket', async () => {
+  it('keeps the reply form on a resolved ticket, without "Send & resolve"', async () => {
+    serveReply(ticket);
+    renderPage();
+
+    expect(await screen.findByRole('textbox', { name: 'Reply' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send reply' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Polish' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send & resolve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('note', { name: 'Replying is not allowed' })).not.toBeInTheDocument();
+  });
+
+  it('shows the reply form again when a closed ticket is reopened', async () => {
+    const closed = { ...ticket, status: TicketStatus.Closed };
+    serveTicket(closed, (init) =>
+      Response.json({ ticket: { ...closed, ...JSON.parse(String(init?.body)), resolvedAt: null } }),
+    );
+    renderPage();
+    await screen.findByRole('note', { name: 'Replying is not allowed' });
+
+    await choose('Status', 'Open');
+
+    expect(await screen.findByRole('textbox', { name: 'Reply' })).toBeInTheDocument();
+    expect(screen.queryByRole('note', { name: 'Replying is not allowed' })).not.toBeInTheDocument();
+  });
+
+  it('replaces the form with a "not allowed" notice at the end of a closed ticket', async () => {
     serveReply({ ...ticket, status: TicketStatus.Closed });
     renderPage();
 
-    expect(
-      await screen.findByText('This ticket is closed. Reopen it to reply.'),
-    ).toBeInTheDocument();
+    const note = await screen.findByRole('note', { name: 'Replying is not allowed' });
+    expect(note).toHaveTextContent('This ticket is closed. Reopen it to reply.');
+    // Last thing in the thread, after the messages; a static note, not an announced alert.
+    const messages = screen.getByRole('region', { name: 'Messages' });
+    expect(messages.lastElementChild).toBe(note);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Reply' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Send reply' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Send & resolve' })).not.toBeInTheDocument();

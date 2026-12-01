@@ -125,10 +125,10 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 
 - [ ] 8.1 Claude client module (API key from env, retries, timeouts)
 - [ ] 8.2 Classification prompt + tool schema → `{ category, priority }` (Haiku)
-- [ ] 8.3 Summary prompt (Haiku), refreshed on new inbound messages
+- [ ] 8.3 Summary prompt (Haiku), refreshed on new inbound messages _(an on-demand, unstored summary via OpenAI exists: `GET /api/tickets/:id/summary`, regenerated on each detail-page open)_
 - [ ] 8.4 `ticket.process` handler: classify → summarize → save
 - [ ] 8.5 Agents' manual category/priority overrides are never overwritten by later AI runs
-- [ ] 8.6 Frontend: show AI summary on ticket detail and priority badge in list
+- [ ] 8.6 Frontend: show AI summary on ticket detail and priority badge in list _(summary card + Regenerate button done)_
 - [ ] 8.7 Tests with a mocked Claude client
 
 **Checkpoint:** a new email gets a category, priority and summary within seconds.

@@ -6,6 +6,7 @@ import {
   listTicketsQuerySchema,
   ticketIdParamSchema,
   updateTicketSchema,
+  type ConversationSummaryResponse,
   type CreateReplyResponse,
   type GetTicketResponse,
   type ListTicketsResponse,
@@ -13,6 +14,7 @@ import {
   type UpdateTicketResponse,
 } from '@ticket/shared';
 import { polishTicketReply } from '../ai/polish-reply.js';
+import { summarizeTicket } from '../ai/summarize-ticket.js';
 import { isProduction } from '../env.js';
 import { requireAuth } from '../middleware/require-auth.js';
 import { sendReply } from '../services/replies.js';
@@ -22,6 +24,17 @@ export const ticketsRouter = Router();
 
 // Admins and agents both work tickets.
 ticketsRouter.use(requireAuth);
+
+/** Each AI call costs money: 30 a minute per user and route (production only). */
+const aiRateLimit = () =>
+  rateLimit({
+    windowMs: 60 * 1000,
+    limit: 30,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (_req, res) => res.locals.auth.user.id,
+    skip: () => !isProduction,
+  });
 
 /** Sort + filters + search + page (see `listTicketsQuerySchema`); invalid values → 400. */
 ticketsRouter.get('/', async (req, res) => {
@@ -34,6 +47,16 @@ ticketsRouter.get('/', async (req, res) => {
 ticketsRouter.get('/:id', async (req, res) => {
   const { id } = ticketIdParamSchema.parse(req.params);
   const body: GetTicketResponse = { ticket: await getTicket(id) };
+  res.json(body);
+});
+
+/**
+ * An AI summary of the ticket's conversation, generated on every call (not stored). 400
+ * invalid id, 404 unknown ticket, 502 model failure, 503 no OpenAI key; rate-limited.
+ */
+ticketsRouter.get('/:id/summary', aiRateLimit(), async (req, res) => {
+  const { id } = ticketIdParamSchema.parse(req.params);
+  const body: ConversationSummaryResponse = { summary: await summarizeTicket(id) };
   res.json(body);
 });
 
@@ -60,24 +83,13 @@ ticketsRouter.post('/:id/replies', async (req, res) => {
 /**
  * Returns the agent's draft reply polished by the LLM, greeting the ticket's student and signed
  * by the caller; nothing is stored or sent. 400 invalid id/body, 404 unknown ticket, 502 model
- * failure, 503 no OpenAI key. Each call costs money: limited per user (production only).
+ * failure, 503 no OpenAI key; rate-limited.
  */
-ticketsRouter.post(
-  '/:id/polish-reply',
-  rateLimit({
-    windowMs: 60 * 1000,
-    limit: 30,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    keyGenerator: (_req, res) => res.locals.auth.user.id,
-    skip: () => !isProduction,
-  }),
-  async (req, res) => {
-    const { id } = ticketIdParamSchema.parse(req.params);
-    const { body: draft } = polishReplySchema.parse(req.body);
-    const body: PolishReplyResponse = {
-      body: await polishTicketReply(id, draft, res.locals.auth.user.name),
-    };
-    res.json(body);
-  },
-);
+ticketsRouter.post('/:id/polish-reply', aiRateLimit(), async (req, res) => {
+  const { id } = ticketIdParamSchema.parse(req.params);
+  const { body: draft } = polishReplySchema.parse(req.body);
+  const body: PolishReplyResponse = {
+    body: await polishTicketReply(id, draft, res.locals.auth.user.name),
+  };
+  res.json(body);
+});

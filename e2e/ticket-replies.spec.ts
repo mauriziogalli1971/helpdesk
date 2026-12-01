@@ -22,7 +22,7 @@ import { POSTMARK_WEBHOOK_PASSWORD, POSTMARK_WEBHOOK_USER } from './webhook-cred
 // Reply polishing (`POST /api/tickets/:id/polish-reply`): wiring only — 401 without a session,
 // 503 with one on a real ticket (E2E runs without OPENAI_API_KEY, so OpenAI is never called).
 // Unit/component tests cover: 404 / 409 closed, `resolve` and `resolvedAt` rules, the reply form
-// (Send & resolve, Ctrl/⌘+Enter, blank reply, hint, closed-ticket note, sending and error states,
+// (Send & resolve, Ctrl/⌘+Enter, blank reply, hint, closed-ticket notice, sending and error states,
 // Polish / Undo polish); `apps/api` unit tests cover the polishing prompt, 502 and 503 rules.
 
 const WEBHOOK_PATH = '/api/webhooks/postmark';

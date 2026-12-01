@@ -1,9 +1,9 @@
 import { useId, useState, type KeyboardEvent } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Sparkles } from 'lucide-react';
+import { Info, Sparkles } from 'lucide-react';
 import { createReplySchema, TicketStatus, type TicketDetail } from '@ticket/shared';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -19,7 +19,8 @@ interface ReplyFormValues {
 /**
  * Composer under a ticket's thread: emails the reply to the student and adds it to the
  * thread. "Send & resolve" (open tickets only) also resolves the ticket. Ctrl/⌘+Enter sends.
- * On failure the text stays so nothing is lost. Closed tickets can't be answered.
+ * On failure the text stays so nothing is lost. Closed tickets can't be answered: they show an
+ * info notice instead of the form (reopen the ticket to reply).
  * "Polish" rewrites the draft with the AI (nothing is sent); "Undo polish" restores the
  * agent's own text until they edit the polished one.
  */
@@ -47,9 +48,7 @@ export function ReplyForm({
   const draft = useWatch({ control, name: 'body' });
 
   if (ticket.status === TicketStatus.Closed) {
-    return (
-      <p className="text-base text-muted-foreground">This ticket is closed. Reopen it to reply.</p>
-    );
+    return <ReplyNotAllowed />;
   }
 
   const sending = reply.isPending;
@@ -159,5 +158,20 @@ export function ReplyForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * Shown instead of the composer, at the end of a closed ticket's thread. A static notice, not
+ * an urgent message: `role="note"` overrides the Alert's `role="alert"` so it isn't announced
+ * on load.
+ */
+function ReplyNotAllowed() {
+  return (
+    <Alert variant="info" role="note" aria-label="Replying is not allowed">
+      <Info aria-hidden="true" />
+      <AlertTitle>Replying is not allowed</AlertTitle>
+      <AlertDescription>This ticket is closed. Reopen it to reply.</AlertDescription>
+    </Alert>
   );
 }
