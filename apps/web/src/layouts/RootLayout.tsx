@@ -20,7 +20,8 @@ export function RootLayout() {
 
   return (
     <div className="flex min-h-screen">
-      <aside className="flex w-56 shrink-0 flex-col border-r border-slate-200 bg-white p-4">
+      {/* Pinned to the viewport (the page scrolls the window), so nav and sign-out stay in view. */}
+      <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col self-start overflow-y-auto border-r border-slate-200 bg-white p-4">
         <div className="mb-6 text-lg font-semibold">
           <Link to={'/'}>AI Tickets</Link>
         </div>

@@ -123,7 +123,8 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
           <ReplyForm key={ticket.id} ticket={ticket} />
         </section>
 
-        <aside aria-labelledby="details-heading">
+        {/* Two-column layout: Details stays in view while scrolling a long thread. */}
+        <aside aria-labelledby="details-heading" className="lg:sticky lg:top-8">
           <Card>
             <CardHeader>
               <h2 id="details-heading" className="text-lg font-medium">
