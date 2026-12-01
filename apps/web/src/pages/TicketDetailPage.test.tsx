@@ -790,6 +790,162 @@ describe('TicketDetailPage reply', () => {
       expect(screen.getByRole('button', { name: 'Send & resolve' })).toBeDisabled();
       expect(replyBox()).toHaveAttribute('readonly');
     });
+
+    /** Polish + reply routes; POST /replies answers with the reply appended. */
+    const servePolishAndReply = (polish: Handler, reply?: Handler) =>
+      serve({
+        'GET /api/tickets/7': () =>
+          Response.json({ ticket: openTicket } satisfies GetTicketResponse),
+        'GET /api/assignees': () => Response.json({ assignees } satisfies ListAssigneesResponse),
+        'POST /api/tickets/7/polish-reply': polish,
+        'POST /api/tickets/7/replies':
+          reply ??
+          (() =>
+            Response.json(
+              { ticket: { ...openTicket, messages: [...openTicket.messages, sentReply] } },
+              { status: 201 },
+            )),
+      });
+    const polishOk = () => Response.json({ body: POLISHED } satisfies PolishReplyResponse);
+    const replyBodies = (fetchMock: ReturnType<typeof serve>) =>
+      fetchMock.mock.calls
+        .filter(([url]) => String(url) === '/api/tickets/7/replies')
+        .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+
+    it('sits between "Send & resolve" and "Send reply"', async () => {
+      servePolish(polishOk);
+      renderPage();
+
+      const form = await screen.findByRole('form', { name: 'Reply' });
+      expect(
+        within(form)
+          .getAllByRole('button')
+          .map((b) => b.textContent),
+      ).toEqual(['Send & resolve', 'Polish', 'Send reply']);
+    });
+
+    it('is not offered on a closed ticket', async () => {
+      serve({
+        'GET /api/tickets/7': () =>
+          Response.json({
+            ticket: { ...openTicket, status: TicketStatus.Closed },
+          } satisfies GetTicketResponse),
+        'GET /api/assignees': () => Response.json({ assignees } satisfies ListAssigneesResponse),
+      });
+      renderPage();
+
+      expect(await screen.findByText('This ticket is closed. Reopen it to reply.')).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Polish' })).not.toBeInTheDocument();
+    });
+
+    it('sends the trimmed draft', async () => {
+      const fetchMock = servePolish(polishOk);
+      renderPage();
+
+      await typeDraft(`  ${DRAFT}\n `);
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+
+      await waitFor(() => expect(replyBox()).toHaveValue(POLISHED));
+      expect(polishBodies(fetchMock)).toEqual([{ body: DRAFT }]);
+    });
+
+    it('does not polish a draft over the length limit', async () => {
+      const fetchMock = servePolish(polishOk);
+      renderPage();
+
+      await typeDraft('x'.repeat(MAX_REPLY_LENGTH + 1));
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+
+      expect(await screen.findByText('Keep the reply under 20,000 characters')).toBeInTheDocument();
+      expect(polishBodies(fetchMock)).toEqual([]);
+    });
+
+    it('shows the server message for an unknown ticket', async () => {
+      servePolish(() => Response.json({ error: 'Ticket not found' }, { status: 404 }));
+      renderPage();
+
+      await typeDraft(DRAFT);
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not polish the reply: Ticket not found',
+      );
+    });
+
+    it('does not send with Ctrl+Enter while polishing', async () => {
+      const fetchMock = servePolishAndReply(() => new Promise<Response>(() => {}));
+      renderPage();
+
+      await typeDraft(DRAFT);
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+      await screen.findByRole('status');
+      fireEvent.keyDown(replyBox(), { key: 'Enter', ctrlKey: true });
+      // Submitting is async (the resolver validates first): give a send time to start.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(replyBodies(fetchMock)).toEqual([]);
+      expect(screen.queryByText('Sending reply…')).not.toBeInTheDocument();
+    });
+
+    it('sends the polished text and drops "Undo polish" once it is sent', async () => {
+      const fetchMock = servePolishAndReply(polishOk);
+      renderPage();
+
+      await typeDraft(DRAFT);
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+      await screen.findByRole('button', { name: 'Undo polish' });
+      fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+
+      await waitFor(() => expect(replyBox()).toHaveValue(''));
+      expect(replyBodies(fetchMock)).toEqual([{ body: POLISHED }]);
+      expect(screen.queryByRole('button', { name: 'Undo polish' })).not.toBeInTheDocument();
+    });
+
+    it('undoes only the latest polish', async () => {
+      const second = 'Hello, your refund has been sent.';
+      let calls = 0;
+      servePolish(() => Response.json({ body: ++calls === 1 ? POLISHED : second }));
+      renderPage();
+
+      await typeDraft(DRAFT);
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+      await waitFor(() => expect(replyBox()).toHaveValue(POLISHED));
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+      await waitFor(() => expect(replyBox()).toHaveValue(second));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Undo polish' }));
+      expect(replyBox()).toHaveValue(POLISHED);
+    });
+
+    it('clears a polish error when the reply is sent', async () => {
+      servePolishAndReply(() =>
+        Response.json({ error: 'Could not polish the reply' }, { status: 502 }),
+      );
+      renderPage();
+
+      await typeDraft(DRAFT);
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+      await screen.findByRole('alert');
+      fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+
+      await waitFor(() => expect(replyBox()).toHaveValue(''));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('clears a send error when polishing', async () => {
+      servePolishAndReply(polishOk, () =>
+        Response.json({ error: 'Could not send the email' }, { status: 502 }),
+      );
+      renderPage();
+
+      await typeDraft(DRAFT);
+      fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not send the reply');
+      fireEvent.click(screen.getByRole('button', { name: 'Polish' }));
+
+      await waitFor(() => expect(replyBox()).toHaveValue(POLISHED));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
   });
 
   it('names the recipient and offers no "Send & resolve" on a resolved ticket', async () => {
