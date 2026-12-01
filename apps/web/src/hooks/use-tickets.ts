@@ -40,11 +40,30 @@ export function useTickets(query: ListTicketsQuery) {
  */
 const ticketKey = (id: string) => [...ticketsKey, 'detail', id] as const;
 
+/** How often a ticket waiting for its AI classification is refetched. */
+export const CLASSIFICATION_POLL_MS = 3_000;
+/** How long after a ticket's last message we keep waiting for its classification. */
+export const CLASSIFICATION_WAIT_MS = 2 * 60_000;
+
+/**
+ * Whether the ticket may still get its AI classification soon: category or priority is empty
+ * and a message arrived recently (each inbound email queues a background classification job).
+ */
+export function awaitsClassification(ticket: TicketDetail, now = Date.now()): boolean {
+  return (
+    (ticket.category === null || ticket.priority === null) &&
+    now - new Date(ticket.lastMessageAt).getTime() < CLASSIFICATION_WAIT_MS
+  );
+}
+
 export function useTicket(id: string) {
   return useQuery({
     queryKey: ticketKey(id),
     queryFn: () =>
       apiFetch<GetTicketResponse>(`/tickets/${encodeURIComponent(id)}`).then((r) => r.ticket),
+    // The AI classifies new tickets in the background: poll until the result is in.
+    refetchInterval: (query) =>
+      query.state.data && awaitsClassification(query.state.data) ? CLASSIFICATION_POLL_MS : false,
   });
 }
 

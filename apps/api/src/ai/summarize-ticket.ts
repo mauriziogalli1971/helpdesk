@@ -21,7 +21,7 @@ export const MAX_THREAD_CHARS = 60_000;
 export const MAX_SUMMARY_LENGTH = 2_000;
 const MAX_OUTPUT_TOKENS = 600;
 
-interface ThreadMessage {
+export interface ThreadMessage {
   direction: MessageDirection;
   fromName: string;
   body: string;

@@ -112,9 +112,9 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 
 ## Phase 7 — Background Jobs
 
-- [ ] 7.1 Set up `pg-boss` (start on API boot, graceful shutdown)
-- [ ] 7.2 Job registry module with typed job names/payloads
-- [ ] 7.3 Webhook enqueues `ticket.process` after storing the message _(hook point: `ingestInboundEmail` in `services/inbound-email.ts`, on `created` / `appended`)_
+- [x] 7.1 Set up `pg-boss` (start on API boot, graceful shutdown) _(`jobs/boss.ts`: `startJobs` before `listen`, `stopJobs` on SIGINT/SIGTERM; own `pgboss` schema)_
+- [x] 7.2 Job registry module with typed job names/payloads _(`JOBS` + `JobPayloads` in `jobs/boss.ts`)_
+- [x] 7.3 Webhook enqueues a job after storing the message _(`ticket.classify`, queued in `routes/webhooks.ts` for every outcome with a ticket id; may become `ticket.process` once summaries/assignment join the pipeline)_
 - [ ] 7.4 Scheduled job: prune expired sessions
 - [ ] 7.5 Scheduled job: close tickets Resolved > 3 days with no new inbound message
 - [ ] 7.6 Tests for the auto-close query
@@ -124,10 +124,10 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 ## Phase 8 — AI Classification & Summaries
 
 - [ ] 8.1 Claude client module (API key from env, retries, timeouts)
-- [ ] 8.2 Classification prompt + tool schema → `{ category, priority }` (Haiku)
+- [x] 8.2 Classification prompt + schema → `{ category, priority }` _(OpenAI `gpt-6-luna` structured output via the AI SDK instead of Haiku: `ai/classify-ticket.ts`)_
 - [ ] 8.3 Summary prompt (Haiku), refreshed on new inbound messages _(an on-demand, unstored summary via OpenAI exists: `GET /api/tickets/:id/summary`, regenerated on each detail-page open)_
-- [ ] 8.4 `ticket.process` handler: classify → summarize → save
-- [ ] 8.5 Agents' manual category/priority overrides are never overwritten by later AI runs
+- [ ] 8.4 `ticket.process` handler: classify → summarize → save _(classify → save done as the `ticket.classify` job)_
+- [x] 8.5 Agents' manual category/priority overrides are never overwritten by later AI runs _(the job only fills fields that are still null)_
 - [ ] 8.6 Frontend: show AI summary on ticket detail and priority badge in list _(summary card + Regenerate button done)_
 - [ ] 8.7 Tests with a mocked Claude client
 
