@@ -17,6 +17,7 @@ import {
   type TicketMessage,
 } from '@ticket/shared';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { AiResolvedBadge } from '@/components/AiResolvedBadge';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -98,6 +99,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
         <div className="flex items-center gap-2 text-base text-muted-foreground">
           <span className="tabular-nums">#{ticket.id}</span>
           <Badge variant={statusVariant[ticket.status]}>{statusLabel[ticket.status]}</Badge>
+          {ticket.resolvedByAi && <AiResolvedBadge />}
         </div>
         <h1 className="text-2xl font-semibold break-words">{ticket.subject}</h1>
       </header>

@@ -1,6 +1,7 @@
 import type { InboundWebhookResponse } from '@ticket/shared';
 import { prisma } from '../db/prisma.js';
-import { MessageDirection, Status } from '../generated/prisma/enums.js';
+import { isAutoResolveEnabled } from '../ai/knowledge-base.js';
+import { AiResolution, MessageDirection, Status } from '../generated/prisma/enums.js';
 import type { PostmarkInbound } from '../email/postmark-inbound.js';
 import {
   cleanBody,
@@ -23,7 +24,11 @@ const isUniqueViolation = (err: unknown) =>
  * Threading: a message whose RFC Message-ID appears in In-Reply-To/References wins, then the
  * `[#id]` subject token. Either match only counts if the ticket's student sent this email, so
  * nobody can post into someone else's ticket. Replies to a closed ticket start a new ticket;
- * open and resolved tickets keep their status (reopening is manual).
+ * open and resolved tickets keep their status (reopening is manual) — except a ticket the AI
+ * resolved, which goes back to open for a human (`aiResolution: escalated`).
+ *
+ * A new ticket starts `aiResolution: pending` (hidden from the list until the auto-resolve job
+ * decides) when auto-resolution is enabled.
  *
  * Idempotent: Postmark retries (same MessageID) and re-sent emails (same Message-ID from the
  * same sender) are reported as duplicates.
@@ -75,9 +80,13 @@ export async function ingestInboundEmail(email: PostmarkInbound): Promise<Inboun
 
   try {
     if (thread && thread.status !== Status.closed) {
+      const reopen =
+        thread.aiResolution === AiResolution.resolved
+          ? { status: Status.open, resolvedAt: null, aiResolution: AiResolution.escalated }
+          : {};
       await prisma.ticket.update({
         where: { id: thread.id },
-        data: { lastMessageAt: now, messages: { create: message } },
+        data: { lastMessageAt: now, ...reopen, messages: { create: message } },
       });
       return { result: 'appended', ticketId: thread.id };
     }
@@ -88,6 +97,7 @@ export async function ingestInboundEmail(email: PostmarkInbound): Promise<Inboun
         studentEmail: fromEmail,
         studentName: fromName,
         lastMessageAt: now,
+        aiResolution: isAutoResolveEnabled() ? AiResolution.pending : null,
         messages: { create: message },
       },
       select: { id: true },
@@ -100,6 +110,8 @@ export async function ingestInboundEmail(email: PostmarkInbound): Promise<Inboun
   }
 }
 
+const THREAD_SELECT = { id: true, status: true, aiResolution: true } as const;
+
 async function findThread(
   fromEmail: string,
   referencedIds: string[],
@@ -109,7 +121,7 @@ async function findThread(
     const match = await prisma.message.findFirst({
       where: { emailMessageId: { in: referencedIds }, ticket: { studentEmail: fromEmail } },
       orderBy: { createdAt: 'desc' },
-      select: { ticket: { select: { id: true, status: true } } },
+      select: { ticket: { select: THREAD_SELECT } },
     });
     if (match) return match.ticket;
   }
@@ -117,7 +129,7 @@ async function findThread(
   if (tokenTicketId !== null) {
     return prisma.ticket.findFirst({
       where: { id: tokenTicketId, studentEmail: fromEmail },
-      select: { id: true, status: true },
+      select: THREAD_SELECT,
     });
   }
 

@@ -1,4 +1,5 @@
 import { PgBoss } from 'pg-boss';
+import { autoResolveTicketJob } from '../ai/auto-resolve-ticket.js';
 import { classifyTicketJob } from '../ai/classify-ticket.js';
 import { env } from '../env.js';
 import { logger } from '../logger.js';
@@ -11,11 +12,21 @@ import { logger } from '../logger.js';
 /** Job names and their payloads. */
 export const JOBS = {
   classifyTicket: 'ticket.classify',
+  autoResolveTicket: 'ticket.autoResolve',
 } as const;
 
 export interface JobPayloads {
   [JOBS.classifyTicket]: { ticketId: number };
+  [JOBS.autoResolveTicket]: { ticketId: number };
 }
+
+/** Per-ticket queues: stately + singletonKey = ticket id → at most one queued and one running job per ticket. */
+const TICKET_QUEUE_OPTIONS = {
+  policy: 'stately',
+  retryLimit: 3,
+  retryDelay: 30,
+  retryBackoff: true,
+} as const;
 
 let boss: PgBoss | undefined;
 
@@ -33,16 +44,21 @@ export async function startJobs(): Promise<void> {
   const queue = getBoss();
   await queue.start();
 
-  // stately + singletonKey = ticket id: at most one queued and one running job per ticket.
-  await queue.createQueue(JOBS.classifyTicket, {
-    policy: 'stately',
-    retryLimit: 3,
-    retryDelay: 30,
-    retryBackoff: true,
-  });
+  await queue.createQueue(JOBS.classifyTicket, TICKET_QUEUE_OPTIONS);
   await queue.work<JobPayloads[typeof JOBS.classifyTicket]>(JOBS.classifyTicket, async ([job]) => {
     if (job) await classifyTicketJob(job.data.ticketId);
   });
+
+  await queue.createQueue(JOBS.autoResolveTicket, TICKET_QUEUE_OPTIONS);
+  await queue.work<JobPayloads[typeof JOBS.autoResolveTicket]>(
+    JOBS.autoResolveTicket,
+    async ([job]) => {
+      if (!job) return;
+      await autoResolveTicketJob(job.data.ticketId, {
+        lastAttempt: job.retryCount >= TICKET_QUEUE_OPTIONS.retryLimit,
+      });
+    },
+  );
   logger.info('Job workers started');
 }
 
@@ -59,4 +75,14 @@ export async function stopJobs(): Promise<void> {
 export async function enqueueClassification(ticketId: number): Promise<void> {
   const payload: JobPayloads[typeof JOBS.classifyTicket] = { ticketId };
   await getBoss().send(JOBS.classifyTicket, payload, { singletonKey: String(ticketId) });
+}
+
+/**
+ * Queues the AI auto-resolution of a new ticket (answer from the knowledge base, or hand it to
+ * humans). Like classification: one queued job per ticket; the job skips tickets that aren't
+ * pending, so a duplicate delivery may queue it again.
+ */
+export async function enqueueAutoResolve(ticketId: number): Promise<void> {
+  const payload: JobPayloads[typeof JOBS.autoResolveTicket] = { ticketId };
+  await getBoss().send(JOBS.autoResolveTicket, payload, { singletonKey: String(ticketId) });
 }

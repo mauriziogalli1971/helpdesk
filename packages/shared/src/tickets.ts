@@ -19,6 +19,8 @@ export interface TicketSummary {
   createdAt: string;
   /** ISO 8601 timestamp of the latest message. */
   lastMessageAt: string;
+  /** The AI answered the ticket from the knowledge base and resolved it. */
+  resolvedByAi: boolean;
 }
 
 /** Path params of `GET /api/tickets/:id` (Postgres `int`; anything else → 400). */

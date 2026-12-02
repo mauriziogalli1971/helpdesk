@@ -20,6 +20,9 @@ vi.mock('../db/prisma.js', () => ({
   },
 }));
 
+const { autoResolveEnabled } = vi.hoisted(() => ({ autoResolveEnabled: vi.fn(() => false) }));
+vi.mock('../ai/knowledge-base.js', () => ({ isAutoResolveEnabled: autoResolveEnabled }));
+
 const { ingestInboundEmail } = await import('./inbound-email.js');
 
 const STUDENT = 'sam@student.example.edu';
@@ -78,6 +81,15 @@ describe('ingestInboundEmail: new emails', () => {
       emailMessageId: 'new@mail.example',
       sentAt: expect.any(Date),
     });
+  });
+
+  it('marks a new ticket pending AI auto-resolution only when it is enabled', async () => {
+    await ingestInboundEmail(email());
+    expect(ticketCreate.mock.lastCall?.[0].data.aiResolution).toBeNull();
+
+    autoResolveEnabled.mockReturnValue(true);
+    await ingestInboundEmail(email({ MessageID: 'pm-2' }));
+    expect(ticketCreate.mock.lastCall?.[0].data.aiResolution).toBe('pending');
   });
 
   it('uses the email address as the name when Name is blank', async () => {
@@ -241,6 +253,21 @@ describe('ingestInboundEmail: threading', () => {
       expect(args.data.lastMessageAt).toBeInstanceOf(Date);
     },
   );
+
+  it('reopens a ticket the AI resolved and hands it to humans', async () => {
+    messageFindFirst.mockResolvedValueOnce({
+      ticket: { id: 7, status: 'resolved', aiResolution: 'resolved' },
+    });
+
+    const result = await ingestInboundEmail(email({}, [inReplyTo('parent@mail.example')]));
+
+    expect(result).toEqual({ result: 'appended', ticketId: 7 });
+    expect(ticketUpdate.mock.lastCall?.[0].data).toMatchObject({
+      status: 'open',
+      resolvedAt: null,
+      aiResolution: 'escalated',
+    });
+  });
 
   it('stores Postmark’s StrippedTextReply as the body of a reply', async () => {
     messageFindFirst.mockResolvedValueOnce({ ticket: { id: 7, status: 'open' } });

@@ -12,15 +12,22 @@ import { HttpError } from '../errors.js';
 
 // The service imports the Prisma client, which needs DATABASE_URL; `getTicket` and
 // `updateTicket` "query" through these stubs.
-const { findUnique, lockStatus, ticketUpdate, userFindUnique } = vi.hoisted(() => ({
-  findUnique: vi.fn(),
-  /** `tx.$queryRaw` — the `SELECT status … FOR UPDATE` in `updateTicket`. */
-  lockStatus: vi.fn(),
-  ticketUpdate: vi.fn(),
-  userFindUnique: vi.fn(),
-}));
+const { findUnique, lockStatus, ticketUpdate, ticketUpdateMany, userFindUnique } = vi.hoisted(
+  () => ({
+    findUnique: vi.fn(),
+    /** `tx.ticket.updateMany` — reopening clears the "resolved by AI" mark. */
+    ticketUpdateMany: vi.fn(),
+    /** `tx.$queryRaw` — the `SELECT status … FOR UPDATE` in `updateTicket`. */
+    lockStatus: vi.fn(),
+    ticketUpdate: vi.fn(),
+    userFindUnique: vi.fn(),
+  }),
+);
 vi.mock('../db/prisma.js', () => {
-  const tx = { $queryRaw: lockStatus, ticket: { update: ticketUpdate } };
+  const tx = {
+    $queryRaw: lockStatus,
+    ticket: { update: ticketUpdate, updateMany: ticketUpdateMany },
+  };
   return {
     prisma: {
       ticket: { findUnique, update: ticketUpdate },
@@ -38,6 +45,7 @@ const {
   ticketCountQuery,
   ticketIdsQuery,
   ticketWhereSql,
+  HIDE_AI_PENDING,
   updateTicket,
 } = await import('./tickets.js');
 
@@ -47,6 +55,7 @@ const q = (input: Record<string, unknown> = {}) => listTicketsQuerySchema.parse(
 
 /** The Postgres SQL text (`$1` placeholders) with whitespace collapsed. */
 const sqlText = (sql: { text: string }) => sql.text.replace(/\s+/g, ' ').trim();
+const HIDDEN = sqlText(HIDE_AI_PENDING);
 
 describe('ORDER_BY', () => {
   it('has a fragment for every sort column', () => {
@@ -71,7 +80,7 @@ describe('ticketIdsQuery', () => {
     const query = ticketIdsQuery(q({ sort: 'priority', order: 'desc' }), USER_ID);
 
     expect(sqlText(query)).toBe(
-      'SELECT t."id" FROM "ticket" t LEFT JOIN "user" u ON u."id" = t."assigneeId" ' +
+      `SELECT t."id" FROM "ticket" t LEFT JOIN "user" u ON u."id" = t."assigneeId" WHERE ${HIDDEN} ` +
         'ORDER BY t."priority" DESC NULLS LAST, t."id" DESC LIMIT $1 OFFSET $2',
     );
     // Default page: the first 25.
@@ -83,7 +92,7 @@ describe('ticketIdsQuery', () => {
 
     expect(sqlText(query)).toBe(
       'SELECT t."id" FROM "ticket" t LEFT JOIN "user" u ON u."id" = t."assigneeId" ' +
-        'WHERE t."status" = $1::"Status" AND (t."subject" ILIKE $2 OR t."studentName" ILIKE $3 OR t."studentEmail" ILIKE $4) ' +
+        `WHERE ${HIDDEN} AND t."status" = $1::"Status" AND (t."subject" ILIKE $2 OR t."studentName" ILIKE $3 OR t."studentEmail" ILIKE $4) ` +
         'ORDER BY t."lastMessageAt" DESC NULLS LAST, t."id" DESC LIMIT $5 OFFSET $6',
     );
     expect(query.values).toEqual(['open', '%login%', '%login%', '%login%', 25, 0]);
@@ -109,9 +118,9 @@ describe('ticketCountQuery', () => {
     expect(sqlText(count)).not.toMatch(/ORDER BY|LIMIT|OFFSET/);
   });
 
-  it('has no WHERE without filters', () => {
+  it('only hides pending tickets without filters', () => {
     expect(sqlText(ticketCountQuery(q(), USER_ID))).toBe(
-      'SELECT count(*)::int AS "total" FROM "ticket" t LEFT JOIN "user" u ON u."id" = t."assigneeId"',
+      `SELECT count(*)::int AS "total" FROM "ticket" t LEFT JOIN "user" u ON u."id" = t."assigneeId" WHERE ${HIDDEN}`,
     );
   });
 
@@ -123,8 +132,13 @@ describe('ticketCountQuery', () => {
 });
 
 describe('ticketWhereSql', () => {
-  it('is empty without filters', () => {
-    expect(sqlText(ticketWhereSql(q(), USER_ID))).toBe('');
+  it('always hides tickets pending AI auto-resolution, for at most 10 minutes', () => {
+    const where = ticketWhereSql(q(), USER_ID);
+    expect(sqlText(where)).toBe(`WHERE ${HIDDEN}`);
+    expect(HIDDEN).toBe(
+      `(t."aiResolution" IS DISTINCT FROM 'pending'::"AiResolution" OR t."createdAt" < now() - interval '10 minutes')`,
+    );
+    expect(where.values).toEqual([]);
   });
 
   it.each([
@@ -137,14 +151,14 @@ describe('ticketWhereSql', () => {
     [{ assignee: 'unassigned' }, 't."assigneeId" IS NULL', []],
   ])('%o → %s', (input, condition, values) => {
     const where = ticketWhereSql(q(input), USER_ID);
-    expect(sqlText(where)).toBe(`WHERE ${condition}`);
+    expect(sqlText(where)).toBe(`WHERE ${HIDDEN} AND ${condition}`);
     expect(where.values).toEqual(values);
   });
 
   it('searches subject, name and email with one escaped, bound pattern', () => {
     const where = ticketWhereSql(q({ q: '50%_off' }), USER_ID);
     expect(sqlText(where)).toBe(
-      'WHERE (t."subject" ILIKE $1 OR t."studentName" ILIKE $2 OR t."studentEmail" ILIKE $3)',
+      `WHERE ${HIDDEN} AND (t."subject" ILIKE $1 OR t."studentName" ILIKE $2 OR t."studentEmail" ILIKE $3)`,
     );
     expect(where.values).toEqual(Array(3).fill('%50\\%\\_off%'));
   });
@@ -155,7 +169,7 @@ describe('ticketWhereSql', () => {
       USER_ID,
     );
     expect(sqlText(where)).toBe(
-      'WHERE t."status" = $1::"Status" AND t."priority" IS NULL AND ' +
+      `WHERE ${HIDDEN} AND t."status" = $1::"Status" AND t."priority" IS NULL AND ` +
         't."category" = $2::"Category" AND t."assigneeId" = $3',
     );
     expect(where.values).toEqual(['open', 'general_question', USER_ID]);
@@ -271,6 +285,7 @@ describe('getTicket', () => {
     lastMessageAt: new Date('2026-11-21T10:30:00Z'),
     resolvedAt: null,
     updatedAt: new Date('2026-11-21T10:31:00Z'),
+    aiResolution: 'resolved',
     assignee: { id: 'u-1', name: 'Agent Smith' },
     _count: { messages: 1 },
     messages: [
@@ -300,6 +315,7 @@ describe('getTicket', () => {
       messageCount: 1,
       createdAt: '2026-11-20T09:00:00.000Z',
       lastMessageAt: '2026-11-21T10:30:00.000Z',
+      resolvedByAi: true,
       resolvedAt: null,
       updatedAt: '2026-11-21T10:31:00.000Z',
       messages: [
@@ -473,10 +489,15 @@ describe('updateTicket status and category', () => {
     });
   });
 
-  it('clears resolvedAt when a ticket is reopened', async () => {
+  it('clears resolvedAt and the "resolved by AI" mark when a ticket is reopened', async () => {
+    ticketUpdateMany.mockReset();
     expect(await patchStatus('resolved', { status: TicketStatus.Open })).toEqual({
       status: 'open',
       resolvedAt: null,
+    });
+    expect(ticketUpdateMany).toHaveBeenCalledWith({
+      where: { id: 7, aiResolution: 'resolved' },
+      data: { aiResolution: 'escalated' },
     });
   });
 

@@ -29,7 +29,8 @@ faster, more personalized responses to students while freeing up agents for comp
 
 - An incoming email creates a ticket with status **Open**.
 - Student replies are added to the same ticket thread.
-- The AI never sends anything to students. It only writes a **draft** reply; the ticket stays **Open**.
+- **Auto-resolution**: when a new ticket arrives, the AI answers it from the knowledge base (`apps/api/knowledge-base.md` for now), emails the reply and marks the ticket **Resolved** — only if the KB fully covers it and no escalation rule applies (legal threat, refund outside 30 days, chargeback, account security, low confidence). Otherwise it's left to humans. Tickets the AI is still deciding on are hidden from the ticket list; AI-resolved ones show a "Resolved by AI" mark. A student reply to an AI-resolved ticket reopens it for humans.
+- For all other tickets the AI never sends anything to students. It only writes a **draft** reply; the ticket stays **Open**.
 - A human reviews/edits the draft (or writes a reply manually) and sends it.
 - A **Resolved** ticket is automatically **Closed** after 3 days with no reply.
 - Reopening is manual: agents decide whether to reopen a ticket (no automation).

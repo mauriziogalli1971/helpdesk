@@ -146,6 +146,20 @@ describe('sendReply', () => {
     expect(data.status).toBe('resolved');
     expect(data).not.toHaveProperty('resolvedAt');
   });
+
+  it('marks the ticket resolved by AI only when asked', async () => {
+    findUnique.mockResolvedValue(ticketRow());
+    lockStatus.mockResolvedValue([{ status: 'open' }]);
+
+    await sendReply(7, reply({ body: 'Answer', resolve: true }), AUTHOR);
+    expect(ticketUpdate.mock.lastCall?.[0].data).not.toHaveProperty('aiResolution');
+
+    await sendReply(7, reply({ body: 'Answer', resolve: true }), AUTHOR, { aiResolved: true });
+    expect(ticketUpdate.mock.lastCall?.[0].data).toMatchObject({
+      status: 'resolved',
+      aiResolution: 'resolved',
+    });
+  });
 });
 
 describe('createReplySchema', () => {

@@ -3,7 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { env, isProduction } from '../env.js';
 import { postmarkInboundSchema } from '../email/postmark-inbound.js';
 import { requireBasicAuth } from '../middleware/require-basic-auth.js';
-import { enqueueClassification } from '../jobs/boss.js';
+import { enqueueAutoResolve, enqueueClassification } from '../jobs/boss.js';
 import { ingestInboundEmail } from '../services/inbound-email.js';
 
 /**
@@ -12,7 +12,8 @@ import { ingestInboundEmail } from '../services/inbound-email.js';
  *
  * Postmark retries any non-200 response (10 times, up to 6 h), so failures here
  * are recoverable; a duplicate delivery is answered 200 with `result: 'duplicate'`. Each stored
- * email queues a `ticket.classify` job (AI category + priority) — nothing waits for the AI.
+ * email queues a `ticket.classify` job (AI category + priority), and a new ticket also a
+ * `ticket.autoResolve` job (answer from the knowledge base) — nothing waits for the AI.
  */
 export const webhooksRouter = Router();
 
@@ -39,6 +40,8 @@ webhooksRouter.post(
     // retry (a duplicate) queues it now. The job skips tickets that are already classified.
     if ('ticketId' in outcome && outcome.ticketId !== null) {
       await enqueueClassification(outcome.ticketId);
+      // Only new tickets are auto-resolved; the job skips any ticket that isn't pending.
+      if (outcome.result !== 'appended') await enqueueAutoResolve(outcome.ticketId);
     }
     // Never log the email itself (personal data).
     req.log.info({ inboundEmail: outcome }, 'Inbound email processed');

@@ -16,6 +16,7 @@ import { prisma } from '../db/prisma.js';
 import { HttpError } from '../errors.js';
 import { Prisma } from '../generated/prisma/client.js';
 import {
+  AiResolution,
   Category as PrismaCategory,
   Priority as PrismaPriority,
   Status,
@@ -55,11 +56,17 @@ export function escapeLike(text: string): string {
 }
 
 /**
- * The WHERE clause for the query's filters (`Prisma.empty` if none). Every value is a bound
+ * Always in the WHERE clause: a new ticket stays hidden while the AI decides whether to
+ * auto-resolve it — at most 10 minutes, so a ticket whose job died doesn't disappear for good.
+ */
+export const HIDE_AI_PENDING = Prisma.sql`(t."aiResolution" IS DISTINCT FROM 'pending'::"AiResolution" OR t."createdAt" < now() - interval '10 minutes')`;
+
+/**
+ * The WHERE clause: tickets pending AI auto-resolution are hidden, plus the query's filters. Every value is a bound
  * parameter — the request only chooses which fixed conditions are included.
  */
 export function ticketWhereSql(query: ListTicketsQuery, userId: string): Prisma.Sql {
-  const conditions: Prisma.Sql[] = [];
+  const conditions: Prisma.Sql[] = [HIDE_AI_PENDING];
 
   if (query.status) conditions.push(Prisma.sql`t."status" = ${query.status}::"Status"`);
 
@@ -81,9 +88,7 @@ export function ticketWhereSql(query: ListTicketsQuery, userId: string): Prisma.
     );
   }
 
-  return conditions.length > 0
-    ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`
-    : Prisma.empty;
+  return Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`;
 }
 
 /** Shared by the id and count queries, so both always see the same rows. */
@@ -117,6 +122,7 @@ const SUMMARY_SELECT = {
   studentEmail: true,
   createdAt: true,
   lastMessageAt: true,
+  aiResolution: true,
   assignee: { select: { id: true, name: true } },
   _count: { select: { messages: true } },
 } satisfies Prisma.TicketSelect;
@@ -136,6 +142,7 @@ function toTicketSummary(t: SummaryRow): TicketSummary {
     messageCount: t._count.messages,
     createdAt: t.createdAt.toISOString(),
     lastMessageAt: t.lastMessageAt.toISOString(),
+    resolvedByAi: t.aiResolution === AiResolution.resolved,
   };
 }
 
@@ -261,6 +268,13 @@ export async function updateTicket(id: number, input: UpdateTicketInput): Promis
         if (resolvedAt !== undefined) data.resolvedAt = resolvedAt;
       }
       await tx.ticket.update({ where: { id }, data, select: { id: true } });
+      if (status === TicketStatus.Open) {
+        // Reopening hands an AI-resolved ticket to humans: it's no longer "resolved by AI".
+        await tx.ticket.updateMany({
+          where: { id, aiResolution: AiResolution.resolved },
+          data: { aiResolution: AiResolution.escalated },
+        });
+      }
     });
   } catch (err) {
     if (isRecordNotFound(err)) throw new HttpError(404, 'Ticket not found');

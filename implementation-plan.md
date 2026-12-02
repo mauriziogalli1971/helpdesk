@@ -171,6 +171,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [ ] 11.7 Frontend: "Regenerate draft" button with loading state
 - [ ] 11.8 Track whether the sent reply was the unedited draft (for metrics)
 - [ ] 11.9 Tests with mocked Claude/Voyage
+- [x] 11.10 Auto-resolve new tickets from the knowledge base (`ticket.autoResolve` job: answer + resolve, or escalate per the KB's escalation rules); pending tickets hidden from the list, "Resolved by AI" mark _(OpenAI + the local `apps/api/knowledge-base.md`; switch to RAG chunks after Phase 10)_
 
 **Checkpoint:** every new ticket has a sourced draft; an agent edits and sends it; status stays Open.
 

@@ -19,6 +19,7 @@ const tickets: ListTicketsResponse['tickets'] = [
     messageCount: 2,
     createdAt: '2026-11-20T09:00:00.000Z',
     lastMessageAt: '2026-11-21T10:30:00.000Z',
+    resolvedByAi: false,
   },
   {
     id: 9,
@@ -32,6 +33,7 @@ const tickets: ListTicketsResponse['tickets'] = [
     messageCount: 5,
     createdAt: '2026-11-19T09:00:00.000Z',
     lastMessageAt: '2026-11-20T12:00:00.000Z',
+    resolvedByAi: false,
   },
   {
     id: 7,
@@ -46,6 +48,7 @@ const tickets: ListTicketsResponse['tickets'] = [
     messageCount: 1,
     createdAt: '2026-11-18T09:00:00.000Z',
     lastMessageAt: '2026-11-19T08:00:00.000Z',
+    resolvedByAi: true,
   },
 ];
 
@@ -176,7 +179,7 @@ describe('TicketsPage', () => {
         '7',
         'refund for course',
         'Ann Otherann@example.com',
-        'Resolved',
+        'ResolvedAI',
         '—',
         '—',
         'Unassigned',
@@ -200,6 +203,17 @@ describe('TicketsPage', () => {
       'href',
       '/tickets/12',
     );
+  });
+
+  it('marks only tickets resolved by AI', async () => {
+    mockFetch(json(listResponse(tickets)));
+
+    renderWithRouter(<TicketsPage />);
+
+    await screen.findByRole('link', { name: 'Cannot log in' });
+    const marks = screen.getAllByLabelText('Resolved by AI');
+    expect(marks).toHaveLength(1);
+    expect(marks[0]?.closest('tr')).toHaveTextContent('refund for course');
   });
 
   it('shows an empty state when there are no tickets', async () => {

@@ -21,6 +21,7 @@ import {
   type TicketSummary,
 } from '@ticket/shared';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { AiResolvedBadge } from '@/components/AiResolvedBadge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -108,8 +109,11 @@ const columns = columnHelper.columns([
   columnHelper.accessor('status', {
     header: 'Status',
     sortDescFirst: false,
-    cell: ({ getValue }) => (
-      <Badge variant={statusVariant[getValue()]}>{statusLabel[getValue()]}</Badge>
+    cell: ({ getValue, row }) => (
+      <span className="flex items-center gap-1">
+        <Badge variant={statusVariant[getValue()]}>{statusLabel[getValue()]}</Badge>
+        {row.original.resolvedByAi && <AiResolvedBadge compact />}
+      </span>
     ),
   }),
   columnHelper.accessor('priority', {

@@ -33,6 +33,13 @@ enum Priority {
   high
 }
 
+// AI auto-resolution of a new ticket from the knowledge base (null = the AI never tried).
+enum AiResolution {
+  pending
+  resolved
+  escalated
+}
+
 enum MessageDirection {
   inbound
   outbound
@@ -117,6 +124,9 @@ model Ticket {
   // Set by the AI (Phase 8); null until classified.
   category      Category?
   priority      Priority?
+  // pending: hidden from the list while the AI decides; resolved: answered by the AI;
+  // escalated: left to (or handed back to) humans.
+  aiResolution  AiResolution?
   // Lowercased sender address of the first email; replies must come from it.
   studentEmail  String
   studentName   String

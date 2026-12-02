@@ -37,6 +37,7 @@ const ticket: TicketDetail = {
   messageCount: 2,
   createdAt: '2026-11-20T09:00:00.000Z',
   lastMessageAt: '2026-11-21T10:30:00.000Z',
+  resolvedByAi: false,
   resolvedAt: '2026-11-22T08:00:00.000Z',
   updatedAt: '2026-11-22T08:00:00.000Z',
   messages: [
@@ -182,6 +183,23 @@ describe('TicketDetailPage', () => {
       'datetime',
       ticket.resolvedAt,
     );
+  });
+
+  it('marks a ticket resolved by AI in the header', async () => {
+    mockFetch(() => Response.json({ ticket: { ...ticket, resolvedByAi: true } }));
+
+    renderPage();
+
+    expect(await screen.findByText('Resolved by AI')).toBeInTheDocument();
+  });
+
+  it('shows no AI mark for a ticket resolved by an agent', async () => {
+    mockFetch(() => Response.json({ ticket } satisfies GetTicketResponse));
+
+    renderPage();
+
+    await screen.findByRole('heading', { level: 1, name: 'Cannot log in' });
+    expect(screen.queryByText('Resolved by AI')).not.toBeInTheDocument();
   });
 
   it('shows the thread oldest first, marking student and agent messages', async () => {

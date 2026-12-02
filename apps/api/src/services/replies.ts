@@ -2,15 +2,20 @@ import { TicketStatus, type CreateReplyInput, type TicketDetail } from '@ticket/
 import { prisma } from '../db/prisma.js';
 import { env } from '../env.js';
 import { HttpError } from '../errors.js';
-import { MessageDirection, Status } from '../generated/prisma/enums.js';
+import { AiResolution, MessageDirection, Status } from '../generated/prisma/enums.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { formatAddress, newMessageId, replySubject, threadHeaders } from '../email/outbound.js';
 import { sendEmail } from '../email/send-email.js';
 import { getTicket, resolvedAtChange } from './tickets.js';
 
-/** The signed-in agent or admin sending the reply. */
+/** The signed-in agent or admin sending the reply (or the AI's display name). */
 export interface ReplyAuthor {
   name: string;
+}
+
+export interface ReplyOptions {
+  /** The AI's answer from the knowledge base: marks the ticket `aiResolution: resolved`. */
+  aiResolved?: boolean;
 }
 
 /**
@@ -21,12 +26,14 @@ export interface ReplyAuthor {
  * shows a reply the student didn't get. The reply carries its own Message-ID plus
  * In-Reply-To/References and the `[#id]` subject token, so the student's answer threads back
  * into this ticket. Unknown ticket → 404; closed ticket → 409 (a student's reply to a closed
- * ticket would open a new one anyway).
+ * ticket would open a new one anyway). With `aiResolved`, the ticket is also marked as resolved
+ * by the AI (same transaction).
  */
 export async function sendReply(
   ticketId: number,
   input: CreateReplyInput,
   author: ReplyAuthor,
+  options: ReplyOptions = {},
 ): Promise<TicketDetail> {
   const ticket = await prisma.ticket.findUnique({
     where: { id: ticketId },
@@ -60,6 +67,7 @@ export async function sendReply(
   const now = new Date();
   await prisma.$transaction(async (tx) => {
     const data: Prisma.TicketUncheckedUpdateInput = { lastMessageAt: now };
+    if (options.aiResolved) data.aiResolution = AiResolution.resolved;
     if (input.resolve) {
       // Lock the row so `resolvedAt` follows the status this write replaces (as in `updateTicket`).
       const [current] = await tx.$queryRaw<{ status: Status }[]>`
