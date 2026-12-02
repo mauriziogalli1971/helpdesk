@@ -14,7 +14,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
-    "db:seed": "prisma db seed"
+    "db:seed": "prisma db seed",
+    "db:seed:ai-agent": "tsx prisma/seed-ai-agent.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.126",

@@ -1,6 +1,7 @@
-import type { Role } from '@ticket/shared';
+import { Role } from '@ticket/shared';
 import { auth } from '../auth.js';
 import { prisma } from '../db/prisma.js';
+import { AI_AGENT_EMAIL, AI_AGENT_NAME } from './ai-agent.js';
 
 export interface NewCredentialUser {
   name: string;
@@ -38,6 +39,27 @@ export async function createCredentialUser({ name, email, password, role }: NewC
   }
 
   return user;
+}
+
+/**
+ * Creates the "AI" agent (`services/ai-agent.ts`) if missing — no credential account, so it can
+ * never sign in — or re-applies its name and role. Returns whether it was created.
+ */
+export async function upsertAiAgent(): Promise<boolean> {
+  const ctx = await auth.$context;
+  const existing = await ctx.internalAdapter.findUserByEmail(AI_AGENT_EMAIL);
+  if (existing) {
+    await prisma.user.update({
+      where: { id: existing.user.id },
+      data: { name: AI_AGENT_NAME, role: Role.Agent },
+    });
+    return false;
+  }
+  await ctx.internalAdapter.createUser(
+    { email: AI_AGENT_EMAIL, name: AI_AGENT_NAME, emailVerified: true, role: Role.Agent },
+    { method: 'admin' },
+  );
+  return true;
 }
 
 /** Whether a user with this email already exists (emails are stored lowercased). */

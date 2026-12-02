@@ -1,6 +1,7 @@
 import type { InboundWebhookResponse } from '@ticket/shared';
 import { prisma } from '../db/prisma.js';
 import { isAutoResolveEnabled } from '../ai/knowledge-base.js';
+import { getAiAgentId } from './ai-agent.js';
 import { AiResolution, MessageDirection, Status } from '../generated/prisma/enums.js';
 import type { PostmarkInbound } from '../email/postmark-inbound.js';
 import {
@@ -28,7 +29,7 @@ const isUniqueViolation = (err: unknown) =>
  * resolved, which goes back to open for a human (`aiResolution: escalated`).
  *
  * A new ticket starts `aiResolution: pending` (hidden from the list until the auto-resolve job
- * decides) when auto-resolution is enabled.
+ * decides), assigned to the "AI" agent, when auto-resolution is enabled.
  *
  * Idempotent: Postmark retries (same MessageID) and re-sent emails (same Message-ID from the
  * same sender) are reported as duplicates.
@@ -80,10 +81,17 @@ export async function ingestInboundEmail(email: PostmarkInbound): Promise<Inboun
 
   try {
     if (thread && thread.status !== Status.closed) {
-      const reopen =
-        thread.aiResolution === AiResolution.resolved
-          ? { status: Status.open, resolvedAt: null, aiResolution: AiResolution.escalated }
-          : {};
+      let reopen = {};
+      if (thread.aiResolution === AiResolution.resolved) {
+        // Back to humans: reopened, and taken away from the AI agent (not from a human).
+        const aiAgentId = thread.assigneeId ? await getAiAgentId() : null;
+        reopen = {
+          status: Status.open,
+          resolvedAt: null,
+          aiResolution: AiResolution.escalated,
+          ...(aiAgentId && thread.assigneeId === aiAgentId ? { assigneeId: null } : {}),
+        };
+      }
       await prisma.ticket.update({
         where: { id: thread.id },
         data: { lastMessageAt: now, ...reopen, messages: { create: message } },
@@ -97,7 +105,7 @@ export async function ingestInboundEmail(email: PostmarkInbound): Promise<Inboun
         studentEmail: fromEmail,
         studentName: fromName,
         lastMessageAt: now,
-        aiResolution: isAutoResolveEnabled() ? AiResolution.pending : null,
+        ...(await autoResolveFields()),
         messages: { create: message },
       },
       select: { id: true },
@@ -110,7 +118,16 @@ export async function ingestInboundEmail(email: PostmarkInbound): Promise<Inboun
   }
 }
 
-const THREAD_SELECT = { id: true, status: true, aiResolution: true } as const;
+const THREAD_SELECT = { id: true, status: true, aiResolution: true, assigneeId: true } as const;
+
+/**
+ * A new ticket the AI will try to auto-resolve: pending, and assigned to the AI agent (if it
+ * exists) until the job resolves it or hands it back unassigned.
+ */
+async function autoResolveFields() {
+  if (!isAutoResolveEnabled()) return { aiResolution: null };
+  return { aiResolution: AiResolution.pending, assigneeId: await getAiAgentId() };
+}
 
 async function findThread(
   fromEmail: string,

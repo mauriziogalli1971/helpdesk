@@ -14,6 +14,7 @@ import {
 } from '@ticket/shared';
 import { prisma } from '../db/prisma.js';
 import { HttpError } from '../errors.js';
+import { AI_AGENT_EMAIL } from './ai-agent.js';
 import { Prisma } from '../generated/prisma/client.js';
 import {
   AiResolution,
@@ -246,9 +247,12 @@ export async function updateTicket(id: number, input: UpdateTicketInput): Promis
     if (assigneeId !== null) {
       const assignee = await prisma.user.findUnique({
         where: { id: assigneeId },
-        select: { deletedAt: true },
+        select: { deletedAt: true, email: true },
       });
-      if (!assignee || assignee.deletedAt) throw new HttpError(400, 'Assignee not found');
+      // The "AI" agent is assigned only by the auto-resolution.
+      if (!assignee || assignee.deletedAt || assignee.email === AI_AGENT_EMAIL) {
+        throw new HttpError(400, 'Assignee not found');
+      }
     }
     data.assigneeId = assigneeId;
   }
@@ -269,7 +273,18 @@ export async function updateTicket(id: number, input: UpdateTicketInput): Promis
       }
       await tx.ticket.update({ where: { id }, data, select: { id: true } });
       if (status === TicketStatus.Open) {
-        // Reopening hands an AI-resolved ticket to humans: it's no longer "resolved by AI".
+        // Reopening hands an AI-resolved ticket to humans: it's no longer "resolved by AI",
+        // and no longer the AI agent's (unless this PATCH picks the assignee itself).
+        if (assigneeId === undefined) {
+          await tx.ticket.updateMany({
+            where: {
+              id,
+              aiResolution: AiResolution.resolved,
+              assignee: { is: { email: AI_AGENT_EMAIL } },
+            },
+            data: { assigneeId: null },
+          });
+        }
         await tx.ticket.updateMany({
           where: { id, aiResolution: AiResolution.resolved },
           data: { aiResolution: AiResolution.escalated },

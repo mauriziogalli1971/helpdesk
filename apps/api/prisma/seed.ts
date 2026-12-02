@@ -3,10 +3,11 @@ import { Role } from '@ticket/shared';
 import { z } from 'zod';
 import { auth } from '../src/auth.js';
 import { prisma } from '../src/db/prisma.js';
-import { createCredentialUser } from '../src/services/users.js';
+import { AI_AGENT_EMAIL } from '../src/services/ai-agent.js';
+import { createCredentialUser, upsertAiAgent } from '../src/services/users.js';
 
-// Creates the initial admin user and, optionally, an agent user (used by E2E
-// and local testing). Safe to run repeatedly: existing users keep their
+// Creates the initial admin user, optionally an agent user (used by E2E and
+// local testing), and the "AI" agent that owns tickets during auto-resolution. Safe to run repeatedly: existing users keep their
 // password but get their role re-applied. Goes through Better Auth's internals
 // rather than the sign-up endpoint, which is disabled, so the password is
 // hashed exactly as sign-in expects.
@@ -49,6 +50,8 @@ try {
   if (env.SEED_AGENT_EMAIL && env.SEED_AGENT_PASSWORD) {
     await upsertUser(env.SEED_AGENT_EMAIL, env.SEED_AGENT_PASSWORD, Role.Agent, 'Agent');
   }
+  const created = await upsertAiAgent();
+  console.log(`${created ? 'Created' : 'Ensured'} AI agent ${AI_AGENT_EMAIL}.`);
 } finally {
   await prisma.$disconnect();
 }

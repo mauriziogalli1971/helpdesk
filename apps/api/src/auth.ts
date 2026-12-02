@@ -3,6 +3,7 @@ import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { APIError } from 'better-auth/api';
 import { ROLES, Role } from '@ticket/shared';
 import { prisma } from './db/prisma.js';
+import { AI_AGENT_EMAIL } from './services/ai-agent.js';
 import { env, isProduction } from './env.js';
 
 // Secret and base URL are read from BETTER_AUTH_SECRET / BETTER_AUTH_URL.
@@ -29,14 +30,15 @@ export const auth = betterAuth({
   databaseHooks: {
     session: {
       create: {
-        // Deleted users can't sign in. Same message as a wrong password, so
-        // the response doesn't reveal that the account exists.
+        // Deleted users and the "AI" agent (even if an admin gave it a password)
+        // can't sign in. Same message as a wrong password, so the response
+        // doesn't reveal that the account exists.
         before: async (session) => {
           const user = await prisma.user.findUnique({
             where: { id: session.userId },
-            select: { deletedAt: true },
+            select: { deletedAt: true, email: true },
           });
-          if (user?.deletedAt) {
+          if (user?.deletedAt || user?.email === AI_AGENT_EMAIL) {
             throw new APIError('UNAUTHORIZED', { message: 'Invalid email or password' });
           }
         },

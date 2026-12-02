@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../db/prisma.js';
 import { AiResolution, Status } from '../generated/prisma/enums.js';
 import { logger } from '../logger.js';
+import { getAiAgentId } from '../services/ai-agent.js';
 import { sendReply } from '../services/replies.js';
 import { getKnowledgeBase } from './knowledge-base.js';
 import { generateOpenAIObject, isOpenAIConfigured } from './openai.js';
@@ -54,12 +55,27 @@ export function autoResolvePrompt(
   ].join('\n');
 }
 
-/** Hands a still-pending ticket to humans (shows it in the list). */
+/**
+ * Hands a still-pending ticket to humans (shows it in the list): `escalated`, and unassigned if
+ * the AI agent still has it — an agent who took it over meanwhile keeps it.
+ */
 async function escalate(ticketId: number, reason: string): Promise<void> {
-  await prisma.ticket.updateMany({
-    where: { id: ticketId, aiResolution: AiResolution.pending },
-    data: { aiResolution: AiResolution.escalated },
-  });
+  const aiAgentId = await getAiAgentId();
+  const pending = { id: ticketId, aiResolution: AiResolution.pending };
+  await prisma.$transaction([
+    ...(aiAgentId
+      ? [
+          prisma.ticket.updateMany({
+            where: { ...pending, assigneeId: aiAgentId },
+            data: { aiResolution: AiResolution.escalated, assigneeId: null },
+          }),
+        ]
+      : []),
+    prisma.ticket.updateMany({
+      where: pending,
+      data: { aiResolution: AiResolution.escalated },
+    }),
+  ]);
   logger.info({ ticketId, reason }, 'Ticket escalated to humans');
 }
 
@@ -69,9 +85,11 @@ export interface AutoResolveJobOptions {
 }
 
 /**
- * Background job for a new ticket (`aiResolution: pending`, hidden from the list): if the
+ * Background job for a new ticket (`aiResolution: pending`, hidden from the list, assigned to
+ * the "AI" agent): if the
  * knowledge base fully answers it and no escalation rule applies, emails the AI's reply and
- * resolves the ticket (`aiResolution: resolved`); otherwise marks it `escalated` for humans.
+ * resolves the ticket (`aiResolution: resolved`, still the AI agent's); otherwise marks it
+ * `escalated` and unassigns it from the AI agent, for humans.
  * Skips tickets that aren't pending. A ticket that is no longer open or got another message
  * meanwhile is escalated without an OpenAI call. Failures throw so the queue retries; on the
  * last attempt the ticket is escalated first. Logs only the ticket id and the decision.

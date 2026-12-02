@@ -22,6 +22,8 @@ vi.mock('../db/prisma.js', () => ({
 
 const { autoResolveEnabled } = vi.hoisted(() => ({ autoResolveEnabled: vi.fn(() => false) }));
 vi.mock('../ai/knowledge-base.js', () => ({ isAutoResolveEnabled: autoResolveEnabled }));
+const getAiAgentId = vi.hoisted(() => vi.fn());
+vi.mock('./ai-agent.js', () => ({ getAiAgentId }));
 
 const { ingestInboundEmail } = await import('./inbound-email.js');
 
@@ -87,9 +89,27 @@ describe('ingestInboundEmail: new emails', () => {
     await ingestInboundEmail(email());
     expect(ticketCreate.mock.lastCall?.[0].data.aiResolution).toBeNull();
 
+    expect(ticketCreate.mock.lastCall?.[0].data).not.toHaveProperty('assigneeId');
+
     autoResolveEnabled.mockReturnValue(true);
+    getAiAgentId.mockResolvedValue('u-ai');
     await ingestInboundEmail(email({ MessageID: 'pm-2' }));
-    expect(ticketCreate.mock.lastCall?.[0].data.aiResolution).toBe('pending');
+    expect(ticketCreate.mock.lastCall?.[0].data).toMatchObject({
+      aiResolution: 'pending',
+      assigneeId: 'u-ai',
+    });
+  });
+
+  it('leaves a pending ticket unassigned when the AI agent does not exist', async () => {
+    autoResolveEnabled.mockReturnValue(true);
+    getAiAgentId.mockResolvedValue(null);
+
+    await ingestInboundEmail(email());
+
+    expect(ticketCreate.mock.lastCall?.[0].data).toMatchObject({
+      aiResolution: 'pending',
+      assigneeId: null,
+    });
   });
 
   it('uses the email address as the name when Name is blank', async () => {
@@ -255,8 +275,9 @@ describe('ingestInboundEmail: threading', () => {
   );
 
   it('reopens a ticket the AI resolved and hands it to humans', async () => {
+    getAiAgentId.mockResolvedValue('u-ai');
     messageFindFirst.mockResolvedValueOnce({
-      ticket: { id: 7, status: 'resolved', aiResolution: 'resolved' },
+      ticket: { id: 7, status: 'resolved', aiResolution: 'resolved', assigneeId: 'u-ai' },
     });
 
     const result = await ingestInboundEmail(email({}, [inReplyTo('parent@mail.example')]));
@@ -266,7 +287,21 @@ describe('ingestInboundEmail: threading', () => {
       status: 'open',
       resolvedAt: null,
       aiResolution: 'escalated',
+      assigneeId: null,
     });
+  });
+
+  it('keeps a human assignee when reopening a ticket the AI resolved', async () => {
+    getAiAgentId.mockResolvedValue('u-ai');
+    messageFindFirst.mockResolvedValueOnce({
+      ticket: { id: 7, status: 'resolved', aiResolution: 'resolved', assigneeId: 'u-human' },
+    });
+
+    await ingestInboundEmail(email({}, [inReplyTo('parent@mail.example')]));
+
+    const data = ticketUpdate.mock.lastCall?.[0].data;
+    expect(data).toMatchObject({ status: 'open', aiResolution: 'escalated' });
+    expect(data).not.toHaveProperty('assigneeId');
   });
 
   it('stores Postmark’s StrippedTextReply as the body of a reply', async () => {

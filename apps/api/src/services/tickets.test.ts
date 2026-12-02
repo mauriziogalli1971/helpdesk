@@ -410,7 +410,8 @@ describe('updateTicket', () => {
 
   it.each([
     ['an unknown user', null],
-    ['a deleted user', { deletedAt: new Date() }],
+    ['a deleted user', { deletedAt: new Date(), email: 'x@example.com' }],
+    ['the AI agent', { deletedAt: null, email: 'ai-agent@ticket-system.invalid' }],
   ])('rejects %s with 400 and changes nothing', async (_name, user) => {
     ticketUpdate.mockClear();
     userFindUnique.mockResolvedValueOnce(user);
@@ -489,16 +490,25 @@ describe('updateTicket status and category', () => {
     });
   });
 
-  it('clears resolvedAt and the "resolved by AI" mark when a ticket is reopened', async () => {
+  it('clears resolvedAt and the "resolved by AI" mark, and unassigns the AI agent, on reopen', async () => {
     ticketUpdateMany.mockReset();
     expect(await patchStatus('resolved', { status: TicketStatus.Open })).toEqual({
       status: 'open',
       resolvedAt: null,
     });
-    expect(ticketUpdateMany).toHaveBeenCalledWith({
-      where: { id: 7, aiResolution: 'resolved' },
-      data: { aiResolution: 'escalated' },
-    });
+    expect(ticketUpdateMany.mock.calls).toEqual([
+      [
+        {
+          where: {
+            id: 7,
+            aiResolution: 'resolved',
+            assignee: { is: { email: 'ai-agent@ticket-system.invalid' } },
+          },
+          data: { assigneeId: null },
+        },
+      ],
+      [{ where: { id: 7, aiResolution: 'resolved' }, data: { aiResolution: 'escalated' } }],
+    ]);
   });
 
   it('keeps resolvedAt when a ticket is closed', async () => {

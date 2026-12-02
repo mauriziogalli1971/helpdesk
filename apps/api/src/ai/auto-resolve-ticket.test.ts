@@ -12,6 +12,8 @@ const {
   updateMany,
   sendReply,
   readFileSync,
+  getAiAgentId,
+  transaction,
 } = vi.hoisted(() => ({
   generateText: vi.fn(),
   objectOutput: vi.fn((spec: unknown) => ({ objectOutput: spec })),
@@ -23,13 +25,18 @@ const {
   updateMany: vi.fn(),
   sendReply: vi.fn(),
   readFileSync: vi.fn(() => '# KB\n\nPasswords: click **Forgot Password**.'),
+  getAiAgentId: vi.fn(),
+  transaction: vi.fn(),
 }));
 vi.mock('ai', () => ({ generateText, Output: { object: objectOutput } }));
 vi.mock('node:fs', () => ({ readFileSync }));
 vi.mock('../env.js', () => ({ env }));
 vi.mock('../logger.js', () => ({ logger: { error: logError, info: logInfo, warn: logWarn } }));
-vi.mock('../db/prisma.js', () => ({ prisma: { ticket: { findUnique, updateMany } } }));
+vi.mock('../db/prisma.js', () => ({
+  prisma: { ticket: { findUnique, updateMany }, $transaction: transaction },
+}));
 vi.mock('../services/replies.js', () => ({ sendReply }));
+vi.mock('../services/ai-agent.js', () => ({ getAiAgentId }));
 
 const { autoResolveTicketJob, autoResolvePrompt, autoResolveSchema, AI_AUTHOR_NAME } =
   await import('./auto-resolve-ticket.js');
@@ -52,17 +59,33 @@ const pendingTicket = (overrides: Record<string, unknown> = {}) => ({
 
 const FIRST = { lastAttempt: false };
 const LAST = { lastAttempt: true };
-const ESCALATE = {
-  where: { id: 7, aiResolution: 'pending' },
-  data: { aiResolution: 'escalated' },
-};
+const AI_AGENT_ID = 'u-ai';
+/** The escalation: unassign from the AI agent (if it still has the ticket), then escalate. */
+const ESCALATE = [
+  [
+    {
+      where: { id: 7, aiResolution: 'pending', assigneeId: AI_AGENT_ID },
+      data: { aiResolution: 'escalated', assigneeId: null },
+    },
+  ],
+  [{ where: { id: 7, aiResolution: 'pending' }, data: { aiResolution: 'escalated' } }],
+];
 
 beforeEach(() => {
   vi.clearAllMocks();
   env.OPENAI_API_KEY = 'sk-test';
   // The job re-reads the ticket right before sending (default: still pending and open).
   findUnique.mockResolvedValue({ aiResolution: 'pending', status: 'open' });
+  getAiAgentId.mockResolvedValue(AI_AGENT_ID);
+  // `updateMany` returns its args, so the transaction's operations can be inspected.
+  updateMany.mockImplementation((args: unknown) => args);
+  transaction.mockResolvedValue([]);
 });
+
+const escalated = () => {
+  expect(transaction).toHaveBeenCalledOnce();
+  return updateMany.mock.calls;
+};
 
 describe('autoResolveTicketJob', () => {
   it('emails the reply and resolves the ticket when the knowledge base covers it', async () => {
@@ -79,7 +102,7 @@ describe('autoResolveTicketJob', () => {
       { name: AI_AUTHOR_NAME },
       { aiResolved: true },
     );
-    expect(updateMany).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
     expect(logInfo).toHaveBeenCalledWith({ ticketId: 7 }, 'Ticket resolved by AI');
   });
 
@@ -104,8 +127,18 @@ describe('autoResolveTicketJob', () => {
 
     await autoResolveTicketJob(7, FIRST);
 
-    expect(updateMany).toHaveBeenCalledWith(ESCALATE);
+    expect(escalated()).toEqual(ESCALATE);
     expect(sendReply).not.toHaveBeenCalled();
+  });
+
+  it('only escalates when the AI agent does not exist', async () => {
+    getAiAgentId.mockResolvedValue(null);
+    findUnique.mockResolvedValueOnce(pendingTicket());
+    generateText.mockResolvedValue({ output: { decision: 'escalate', reply: '' } });
+
+    await autoResolveTicketJob(7, FIRST);
+
+    expect(escalated()).toEqual([ESCALATE[1]]);
   });
 
   it('escalates an empty reply instead of sending it', async () => {
@@ -114,7 +147,7 @@ describe('autoResolveTicketJob', () => {
 
     await autoResolveTicketJob(7, FIRST);
 
-    expect(updateMany).toHaveBeenCalledWith(ESCALATE);
+    expect(escalated()).toEqual(ESCALATE);
     expect(sendReply).not.toHaveBeenCalled();
   });
 
@@ -141,7 +174,7 @@ describe('autoResolveTicketJob', () => {
     await autoResolveTicketJob(7, FIRST);
 
     expect(generateText).not.toHaveBeenCalled();
-    expect(updateMany).toHaveBeenCalledWith(ESCALATE);
+    expect(escalated()).toEqual(ESCALATE);
   });
 
   it('escalates without an OpenAI key', async () => {
@@ -151,7 +184,7 @@ describe('autoResolveTicketJob', () => {
     await autoResolveTicketJob(7, FIRST);
 
     expect(generateText).not.toHaveBeenCalled();
-    expect(updateMany).toHaveBeenCalledWith(ESCALATE);
+    expect(escalated()).toEqual(ESCALATE);
   });
 
   it('does not send when an agent took over while the model was running', async () => {
@@ -180,7 +213,7 @@ describe('autoResolveTicketJob', () => {
     sendReply.mockRejectedValue(new Error('Postmark down'));
 
     await expect(autoResolveTicketJob(7, LAST)).rejects.toThrow('Postmark down');
-    expect(updateMany).toHaveBeenCalledWith(ESCALATE);
+    expect(escalated()).toEqual(ESCALATE);
   });
 });
 

@@ -30,8 +30,13 @@ vi.mock('../db/prisma.js', () => ({
   },
 }));
 
-const { createCredentialUser, softDeleteUser, updateCredentialUser, userEmailExists } =
-  await import('./users.js');
+const {
+  createCredentialUser,
+  softDeleteUser,
+  updateCredentialUser,
+  upsertAiAgent,
+  userEmailExists,
+} = await import('./users.js');
 
 const adapter = ctx.internalAdapter;
 const USER = { id: 'u-1', name: 'Ada Agent', email: 'ada@example.com' };
@@ -231,5 +236,34 @@ describe('updateUserSchema', () => {
     expect(
       issuePaths(updateUserSchema, { name: 'ab', email: 'nope', role: 'owner', password: 'short' }),
     ).toEqual(['name', 'email', 'role', 'password']);
+  });
+});
+
+describe('upsertAiAgent', () => {
+  const AI_EMAIL = 'ai-agent@ticket-system.invalid';
+
+  it('creates the AI agent without a credential account, so it can never sign in', async () => {
+    adapter.findUserByEmail.mockResolvedValue(null);
+
+    await expect(upsertAiAgent()).resolves.toBe(true);
+
+    expect(adapter.createUser).toHaveBeenCalledWith(
+      { email: AI_EMAIL, name: 'AI', emailVerified: true, role: Role.Agent },
+      { method: 'admin' },
+    );
+    expect(adapter.linkAccount).not.toHaveBeenCalled();
+    expect(ctx.password.hash).not.toHaveBeenCalled();
+  });
+
+  it('re-applies the name and role of an existing AI agent', async () => {
+    adapter.findUserByEmail.mockResolvedValue({ user: { id: 'u-ai' } });
+
+    await expect(upsertAiAgent()).resolves.toBe(false);
+
+    expect(adapter.createUser).not.toHaveBeenCalled();
+    expect(userUpdate).toHaveBeenCalledWith({
+      where: { id: 'u-ai' },
+      data: { name: 'AI', role: Role.Agent },
+    });
   });
 });
