@@ -178,7 +178,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 ## Phase 12 — Dashboard
 
 - [ ] 12.1 `GET /api/dashboard/stats`: open tickets by category and priority _(endpoint exists with all-time totals: total, open, resolved by AI + share, average resolution time — shown as stat tiles on the dashboard)_
-- [ ] 12.2 New tickets per day (last 30 days)
+- [x] 12.2 New tickets per day (last 30 days) _(bar chart under the dashboard tiles, days in the viewer's time zone)_
 - [ ] 12.3 Average first-response time
 - [ ] 12.4 AI draft acceptance rate (sent unedited vs edited)
 - [ ] 12.5 Unassigned count and per-agent workload

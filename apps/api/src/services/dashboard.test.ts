@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const queryRaw = vi.hoisted(() => vi.fn());
 vi.mock('../db/prisma.js', () => ({ prisma: { $queryRaw: queryRaw } }));
 
-const { getDashboardStats } = await import('./dashboard.js');
+import { ticketsPerDayQuerySchema } from '@ticket/shared';
+
+const { getDashboardStats, getTicketsPerDay } = await import('./dashboard.js');
 
 beforeEach(() => queryRaw.mockReset());
 
@@ -44,5 +46,42 @@ describe('getDashboardStats', () => {
       resolvedByAiPercent: null,
       averageResolutionSeconds: null,
     });
+  });
+});
+
+describe('getTicketsPerDay', () => {
+  it('counts tickets per day of the zone over the last 30 days, zero-filled, oldest first', async () => {
+    const rows = [{ date: '2026-11-03', count: 0 }];
+    queryRaw.mockResolvedValueOnce(rows);
+
+    await expect(getTicketsPerDay('Europe/Rome')).resolves.toBe(rows);
+
+    const [strings, ...values] = queryRaw.mock.lastCall as [TemplateStringsArray, ...unknown[]];
+    const sql = strings.join('?').replace(/\s+/g, ' ').trim();
+    // The zone is always a bound parameter, never spliced.
+    expect(values).toEqual(['Europe/Rome', 29, 'Europe/Rome', 'Europe/Rome']);
+    expect(sql).toContain(
+      `generate_series( (now() AT TIME ZONE ?)::date - ?::int, (now() AT TIME ZONE ?)::date, interval '1 day' )`,
+    );
+    expect(sql).toContain(
+      `LEFT JOIN "ticket" t ON (t."createdAt" AT TIME ZONE 'UTC' AT TIME ZONE ?)::date = d."day"`,
+    );
+    expect(sql).toMatch(/GROUP BY d."day" ORDER BY d."day"$/);
+  });
+});
+
+describe('ticketsPerDayQuerySchema', () => {
+  it('accepts an IANA zone and defaults to UTC', () => {
+    expect(ticketsPerDayQuerySchema.parse({ tz: 'Europe/Rome' })).toEqual({ tz: 'Europe/Rome' });
+    expect(ticketsPerDayQuerySchema.parse({})).toEqual({ tz: 'UTC' });
+  });
+
+  it.each([
+    ['an unknown zone', { tz: 'Mars/Base' }],
+    ['SQL in the zone', { tz: "UTC'; DROP TABLE ticket; --" }],
+    ['a repeated zone', { tz: ['UTC', 'UTC'] }],
+    ['an unknown key', { tz: 'UTC', days: '90' }],
+  ])('rejects %s', (_name, query) => {
+    expect(ticketsPerDayQuerySchema.safeParse(query).success).toBe(false);
   });
 });

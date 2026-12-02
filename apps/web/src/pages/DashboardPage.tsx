@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Sparkles } from 'lucide-react';
 import type { DashboardStats } from '@ticket/shared';
 import { LoadingStatus } from '@/components/PageSkeleton';
+import { TicketsPerDayChart } from '@/components/TicketsPerDayChart';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -112,6 +113,7 @@ export function DashboardPage() {
           </div>
         </Section>
       )}
+      <TicketsPerDayChart />
     </div>
   );
 }

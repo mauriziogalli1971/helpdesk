@@ -12,21 +12,38 @@ const stats: DashboardStatsResponse['stats'] = {
   averageResolutionSeconds: 2 * 86_400 + 4 * 3600,
 };
 
+/** Answers the stats request with `respond`; the chart's request stays pending (tested on its own). */
 function mockFetch(respond: () => Response | Promise<Response>) {
-  return vi.spyOn(globalThis, 'fetch').mockImplementation(async () => respond());
+  return vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (input) =>
+      String(input).startsWith('/api/dashboard/stats')
+        ? respond()
+        : new Promise<Response>(() => {}),
+    );
 }
 
 /** The value shown under a tile's label. */
 const tileValue = (label: string) => screen.getByText(label).nextElementSibling;
 
 describe('DashboardPage', () => {
+  it('shows the tickets-per-day chart below the metrics', () => {
+    mockFetch(() => new Promise<Response>(() => {}));
+
+    renderWithQueryClient(<DashboardPage />);
+
+    const metrics = screen.getByRole('region', { name: 'Ticket metrics' });
+    const chart = screen.getByRole('region', { name: 'New tickets per day' });
+    expect(metrics.compareDocumentPosition(chart) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('shows skeletons and announces loading while the stats load', () => {
     mockFetch(() => new Promise<Response>(() => {}));
 
     renderWithQueryClient(<DashboardPage />);
 
     expect(screen.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Loading dashboard…');
+    expect(screen.getByText('Loading dashboard…')).toHaveAttribute('role', 'status');
     expect(screen.getByRole('region', { name: 'Ticket metrics' })).toHaveAttribute(
       'aria-busy',
       'true',
@@ -39,7 +56,7 @@ describe('DashboardPage', () => {
     renderWithQueryClient(<DashboardPage />);
 
     expect(await screen.findByText('Total tickets')).toBeInTheDocument();
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/dashboard/stats');
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toContain('/api/dashboard/stats');
     expect(tileValue('Total tickets')).toHaveTextContent('103');
     expect(tileValue('Open tickets')).toHaveTextContent('41');
     expect(tileValue('Resolved by AI')).toHaveTextContent('12');
