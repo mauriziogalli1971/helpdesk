@@ -14,3 +14,4 @@ export * from './polish.js';
 export * from './summaries.js';
 export * from './assignees.js';
 export * from './webhooks.js';
+export * from './dashboard.js';
