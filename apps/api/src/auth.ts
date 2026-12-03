@@ -45,7 +45,7 @@ export const auth = betterAuth({
       },
     },
   },
-  trustedOrigins: [env.WEB_ORIGIN],
+  trustedOrigins: [env.WEB_ORIGIN, ...env.EXTRA_TRUSTED_ORIGINS],
   // Production only, so dev and E2E runs never get 429s. Set explicitly rather
   // than relying on Better Auth's NODE_ENV default. Default rule: 100 req / 10 s
   // per IP and path; built-in stricter rules apply too (/sign-in/email: 3 / 10 s).

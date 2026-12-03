@@ -13,6 +13,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // ngrok tunnel to the dev server (any *.ngrok-free.dev subdomain).
+    allowedHosts: ['.ngrok-free.dev'],
     proxy: {
       // Overridden by Playwright to point at the E2E API server.
       '/api': process.env.API_PROXY_TARGET ?? 'http://localhost:3000',

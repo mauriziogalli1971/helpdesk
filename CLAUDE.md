@@ -141,6 +141,7 @@ Setup (`apps/web` only): the `test` block in `apps/web/vite.config.ts` (jsdom, `
 ## Commands
 
 - `npm run dev` — build shared, then run shared (watch), api (:3000) and web (:5173, proxies `/api`)
+- ngrok: Vite allows `*.ngrok-free.dev` (`server.allowedHosts`); to sign in through the tunnel, put its URL in `EXTRA_TRUSTED_ORIGINS` (`apps/api/.env`, comma-separated, added to Better Auth's `trustedOrigins`).
 - `npm run typecheck` · `npm run lint` · `npm run test -w @ticket/web` (component tests) · `npm run test -w @ticket/api` (API unit tests) · `npm run format` · `npm run build`
 
 Run typecheck and lint after changes, the component tests after web changes, and the API unit tests after API changes.
