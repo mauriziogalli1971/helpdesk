@@ -82,7 +82,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [x] 5.2 `GET /api/tickets` — filters (status, category, priority, assignee), search, sorting, pagination _(server-side raw SQL with bound params; offset pagination + total)_
 - [x] 5.3 `GET /api/tickets/:id` — ticket with messages and assignee
 - [x] 5.4 `PATCH /api/tickets/:id` — status, priority, category, assignee (sets `resolvedAt` on Resolved) _(assignee done — any active agent/admin or `null`, plus `GET /api/assignees`; status (+ `resolvedAt`), category and priority — `null` can't be restored)_
-- [ ] 5.5 Frontend: refine app shell (sidebar + sign-out exist; add header, user menu, switch to theme tokens)
+- [x] 5.5 Frontend: refine app shell (sidebar + sign-out exist; add header, user menu, switch to theme tokens) _("Helpdesk" brand + deep teal theme tokens, light/dark/system theme; sidebar with icons and a my-open-tickets count; account menu (theme, sign out) at the bottom of the sidebar instead of a separate header)_
 - [x] 5.6 Frontend: ticket list with TanStack Table _(v9, `manualSorting` — server sorts all columns)_
 - [x] 5.7 Frontend: filter bar + sorting synced to URL query params
 - [x] 5.8 Frontend: pagination and empty/loading states
@@ -128,7 +128,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [ ] 8.3 Summary prompt (Haiku), refreshed on new inbound messages _(an on-demand, unstored summary via OpenAI exists: `GET /api/tickets/:id/summary`, regenerated on each detail-page open)_
 - [ ] 8.4 `ticket.process` handler: classify → summarize → save _(classify → save done as the `ticket.classify` job)_
 - [x] 8.5 Agents' manual category/priority overrides are never overwritten by later AI runs _(the job only fills fields that are still null)_
-- [ ] 8.6 Frontend: show AI summary on ticket detail and priority badge in list _(summary card + Regenerate button done)_
+- [x] 8.6 Frontend: show AI summary on ticket detail and priority badge in list _(summary card + Regenerate button; priority shown as a coloured dot + label in the list)_
 - [ ] 8.7 Tests with a mocked Claude client
 
 **Checkpoint:** a new email gets a category, priority and summary within seconds.
@@ -182,7 +182,7 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 - [ ] 12.3 Average first-response time
 - [ ] 12.4 AI draft acceptance rate (sent unedited vs edited)
 - [ ] 12.5 Unassigned count and per-agent workload
-- [ ] 12.6 Frontend: dashboard page with stat tiles and charts
+- [ ] 12.6 Frontend: dashboard page with stat tiles and charts _(four stat tiles, new-tickets-per-day chart and an "Oldest open tickets" card done; charts for 12.1/12.3–12.5 come with their endpoints)_
 - [x] 12.7 Make the dashboard the landing page after login
 
 **Checkpoint:** dashboard shows live metrics.
@@ -204,6 +204,6 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 
 - [ ] 14.1 Realistic seed data + sample KB doc
 - [ ] 14.2 Optional demo login with reset-able demo data
-- [ ] 14.3 Toasts, error boundaries, consistent loading/empty states
+- [ ] 14.3 Toasts, error boundaries, consistent loading/empty states _(route error boundary reporting to Sentry, skeleton loading and empty states done; toasts pending)_
 - [ ] 14.4 Playwright E2E: login, simulate email → draft → send, admin creates agent
 - [ ] 14.5 README: overview, architecture diagram, screenshots/GIF, local setup, design decisions
