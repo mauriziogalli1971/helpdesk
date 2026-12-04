@@ -17,6 +17,7 @@ import type {
   UpdateTicketInput,
   UpdateTicketResponse,
 } from '@ticket/shared';
+import { TicketStatus } from '@ticket/shared';
 import { apiFetch } from '@/lib/api';
 import { toRequestParams } from '@/lib/tickets-query';
 
@@ -32,6 +33,38 @@ export function useTickets(query: ListTicketsQuery) {
     queryFn: () => apiFetch<ListTicketsResponse>(`/tickets?${toRequestParams(query)}`),
     placeholderData: keepPreviousData,
   });
+}
+
+/** Open tickets assigned to the signed-in user (the sidebar count). */
+export const MY_OPEN_TICKETS_QUERY: ListTicketsQuery = {
+  sort: 'lastMessageAt',
+  order: 'desc',
+  status: TicketStatus.Open,
+  assignee: 'me',
+  page: 1,
+  pageSize: 10,
+};
+
+/**
+ * How many open tickets are assigned to me. Shares the list's cache keys, so any ticket change
+ * (which invalidates `['tickets']`) refreshes it.
+ */
+export function useMyOpenTicketCount() {
+  const { data } = useTickets(MY_OPEN_TICKETS_QUERY);
+  return data?.total;
+}
+
+/** Open tickets whose last activity is oldest (the dashboard's "Oldest open tickets"). */
+export const OLDEST_OPEN_TICKETS_QUERY: ListTicketsQuery = {
+  sort: 'lastMessageAt',
+  order: 'asc',
+  status: TicketStatus.Open,
+  page: 1,
+  pageSize: 10,
+};
+
+export function useOldestOpenTickets() {
+  return useTickets(OLDEST_OPEN_TICKETS_QUERY);
 }
 
 /**

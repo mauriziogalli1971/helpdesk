@@ -8,6 +8,7 @@ import {
   TICKET_STATUSES,
   type ListTicketsQuery,
 } from '@ticket/shared';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -104,10 +105,14 @@ export function TicketFilters({ query, onChange, onClear }: TicketFiltersProps) 
     return () => clearTimeout(timer);
   }, [search, urlSearch]);
 
+  // One compact toolbar: the labels are visually hidden (each select names itself through its
+  // label and shows its current value, e.g. "All statuses"), a set filter is tinted teal.
   return (
-    <div className="flex flex-wrap items-end gap-3" role="search" aria-label="Filter tickets">
-      <div className="grid min-w-56 flex-1 gap-1.5">
-        <Label htmlFor="ticket-search">Search tickets</Label>
+    <div className="flex flex-wrap items-center gap-2" role="search" aria-label="Filter tickets">
+      <div className="min-w-44 flex-1 basis-56 md:max-w-sm">
+        <Label htmlFor="ticket-search" className="sr-only">
+          Search tickets
+        </Label>
         <div className="relative">
           <Search
             aria-hidden="true"
@@ -126,8 +131,10 @@ export function TicketFilters({ query, onChange, onClear }: TicketFiltersProps) 
       </div>
 
       {selects.map(({ key, label, items }) => (
-        <div key={key} className="grid gap-1.5">
-          <Label htmlFor={`ticket-filter-${key}`}>{label}</Label>
+        <div key={key}>
+          <Label htmlFor={`ticket-filter-${key}`} className="sr-only">
+            {label}
+          </Label>
           <Select
             items={items}
             value={query[key] ?? ALL}
@@ -135,7 +142,13 @@ export function TicketFilters({ query, onChange, onClear }: TicketFiltersProps) 
               onChange({ [key]: value === ALL || value === null ? undefined : value })
             }
           >
-            <SelectTrigger id={`ticket-filter-${key}`} className="w-40">
+            <SelectTrigger
+              id={`ticket-filter-${key}`}
+              className={cn(
+                'w-40',
+                query[key] !== undefined && 'border-primary/50 bg-primary/5 text-primary',
+              )}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

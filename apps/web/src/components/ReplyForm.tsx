@@ -95,7 +95,8 @@ export function ReplyForm({
       aria-labelledby={`${id}-label`}
       onSubmit={send(false)}
       noValidate
-      className="grid gap-2"
+      // A card attached under the thread, so the reply reads as the next message.
+      className="grid gap-2 rounded-xl border bg-card p-4 shadow-xs"
       aria-busy={busy}
     >
       {sending && <LoadingStatus label="Sending reply…" />}

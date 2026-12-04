@@ -1,9 +1,11 @@
 import {
+  accountMenu,
   admin,
   expect,
   loginAs,
   ORIGIN_HEADER,
   SESSION_COOKIE,
+  signOut,
   test,
   WEB_URL,
   type StorageState,
@@ -33,7 +35,7 @@ test.describe('Session persistence', () => {
 
     await expect(adminPage).toHaveURL('/tickets');
     await expect(adminPage.getByRole('heading', { name: 'Tickets' })).toBeVisible();
-    await expect(adminPage.getByRole('button', { name: 'Sign out' })).toBeVisible();
+    await expect(accountMenu(adminPage)).toBeVisible();
   });
 
   test('is shared with a new page in the same context', async ({ page }) => {
@@ -116,7 +118,7 @@ test.describe('Sign out', () => {
   });
 
   test('redirects to the login page', async ({ page }) => {
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(page);
 
     await expect(page).toHaveURL('/login');
     await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
@@ -128,7 +130,7 @@ test.describe('Sign out', () => {
     await page.getByRole('navigation').getByRole('link', { name: 'Tickets' }).click();
     await expect(page).toHaveURL('/tickets');
 
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(page);
     await expect(page).toHaveURL('/login');
 
     await page.goBack();
@@ -137,7 +139,7 @@ test.describe('Sign out', () => {
   });
 
   test('reloading or revisiting a protected route stays signed out', async ({ page }) => {
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(page);
     await expect(page).toHaveURL('/login');
 
     await page.reload();
@@ -148,7 +150,7 @@ test.describe('Sign out', () => {
   });
 
   test('the API no longer sees a session', async ({ page }) => {
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(page);
     await expect(page).toHaveURL('/login');
 
     const session = await page.request.get('/api/auth/get-session');
@@ -165,7 +167,7 @@ test.describe('Sign out', () => {
   test('revokes the session server-side (old cookie is useless)', async ({ page, playwright }) => {
     const before = await page.context().storageState();
 
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(page);
     await expect(page).toHaveURL('/login');
 
     const replay = await playwright.request.newContext({ baseURL: WEB_URL, storageState: before });

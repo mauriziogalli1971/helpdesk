@@ -6,6 +6,7 @@ import { ConversationSummary } from '@/components/ConversationSummary';
 import { ReplyForm } from '@/components/ReplyForm';
 import { TicketFieldSelect } from '@/components/TicketFieldSelect';
 import { TextLink } from '@/components/TextLink';
+import { UserAvatar } from '@/components/UserAvatar';
 import { Label } from '@/components/ui/label';
 import { useSession } from '@/lib/auth-client';
 import {
@@ -66,7 +67,7 @@ export function TicketDetailPage() {
         <TicketDetailSkeleton />
       ) : notFound ? (
         <div className="flex flex-col gap-2">
-          <h1 className="text-2xl font-semibold">Ticket not found</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">Ticket not found</h1>
           <p className="text-muted-foreground">
             There is no ticket #{ticketId}. It may have been removed, or the link is wrong.
           </p>
@@ -101,29 +102,31 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
           <Badge variant={statusVariant[ticket.status]}>{statusLabel[ticket.status]}</Badge>
           {ticket.resolvedByAi && <AiResolvedBadge />}
         </div>
-        <h1 className="text-2xl font-semibold break-words">{ticket.subject}</h1>
+        <h1 className="text-3xl font-semibold tracking-tight break-words">{ticket.subject}</h1>
       </header>
 
-      <ConversationSummary key={ticket.id} ticketId={ticket.id} />
-
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
-        <section aria-labelledby="messages-heading" className="flex flex-col gap-4">
-          <h2 id="messages-heading" className="text-lg font-medium">
-            Messages
-          </h2>
-          {ticket.messages.length === 0 ? (
-            <p className="text-muted-foreground">No messages yet.</p>
-          ) : (
-            <ol className="flex flex-col gap-4">
-              {ticket.messages.map((message) => (
-                <li key={message.id}>
-                  <MessageCard message={message} />
-                </li>
-              ))}
-            </ol>
-          )}
-          <ReplyForm key={ticket.id} ticket={ticket} />
-        </section>
+      {/* The summary sits in the main column, so the Details panel lines up with its top. */}
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="flex min-w-0 flex-col gap-6">
+          <ConversationSummary key={ticket.id} ticketId={ticket.id} />
+          <section aria-labelledby="messages-heading" className="flex flex-col gap-4">
+            <h2 id="messages-heading" className="text-lg font-medium">
+              Messages
+            </h2>
+            {ticket.messages.length === 0 ? (
+              <p className="text-muted-foreground">No messages yet.</p>
+            ) : (
+              <ol className="flex flex-col gap-5">
+                {ticket.messages.map((message) => (
+                  <li key={message.id}>
+                    <MessageCard message={message} />
+                  </li>
+                ))}
+              </ol>
+            )}
+            <ReplyForm key={ticket.id} ticket={ticket} />
+          </section>
+        </div>
 
         {/* Two-column layout: Details stays in view while scrolling a long thread. */}
         <aside aria-labelledby="details-heading" className="lg:sticky lg:top-8">
@@ -193,22 +196,32 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
   );
 }
 
+/**
+ * One message of the thread, read like a conversation: the sender's avatar beside a card;
+ * agent replies are indented and tinted teal, student messages stay neutral.
+ */
 function MessageCard({ message }: { message: TicketMessage }) {
   const fromAgent = message.direction === MessageDirection.Outbound;
+  const sender = message.fromName || message.fromEmail;
   return (
-    <Card className={cn(fromAgent && 'bg-muted')}>
-      <CardHeader className="flex flex-row flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <span className="font-medium">{message.fromName || message.fromEmail}</span>
-          <span className="break-all text-base text-muted-foreground">{message.fromEmail}</span>
-          <Badge variant="outline">{fromAgent ? 'Agent' : 'Student'}</Badge>
-        </div>
-        <DateTime iso={message.sentAt} className="text-base text-muted-foreground" />
-      </CardHeader>
-      <CardContent>
-        <p className="text-base break-words whitespace-pre-wrap">{message.body}</p>
-      </CardContent>
-    </Card>
+    <div className={cn('flex gap-3', fromAgent && 'sm:pl-10')}>
+      <UserAvatar name={sender} tone={fromAgent ? 'team' : 'student'} className="mt-1" />
+      <Card className={cn('min-w-0 flex-1', fromAgent && 'bg-primary/5 ring-primary/20')}>
+        <CardHeader className="flex flex-row flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <span className="font-medium">{sender}</span>
+            <span className="break-all text-base text-muted-foreground">{message.fromEmail}</span>
+            <Badge variant={fromAgent ? 'primary-outline' : 'outline'}>
+              {fromAgent ? 'Agent' : 'Student'}
+            </Badge>
+          </div>
+          <DateTime iso={message.sentAt} className="text-base text-muted-foreground tabular-nums" />
+        </CardHeader>
+        <CardContent>
+          <p className="text-base break-words whitespace-pre-wrap">{message.body}</p>
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 

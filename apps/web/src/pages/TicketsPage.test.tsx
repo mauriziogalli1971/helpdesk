@@ -179,7 +179,7 @@ describe('TicketsPage', () => {
         '7',
         'refund for course',
         'Ann Otherann@example.com',
-        'ResolvedAI',
+        'Resolved',
         '—',
         '—',
         'Unassigned',

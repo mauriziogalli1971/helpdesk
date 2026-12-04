@@ -368,6 +368,7 @@ test.describe('Ticket detail API', () => {
         'messages',
         'priority',
         'resolvedAt',
+        'resolvedByAi',
         'status',
         'studentEmail',
         'studentName',

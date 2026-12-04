@@ -25,20 +25,15 @@ export function ConversationSummary({ ticketId }: { ticketId: number }) {
 
   return (
     <section aria-labelledby="summary-heading">
-      {/* Accent border + tint: the first thing to read on the page. */}
-      <Card className="border-l-4 border-ai bg-ai/10 ring-ai/25">
+      {/* A thin violet edge and a light wash mark it as AI content without outshouting the thread. */}
+      <Card size="sm" className="border-l-3 border-ai bg-ai/5 ring-ai/15">
         <CardHeader className="flex flex-row items-center justify-between gap-4">
-          <h2 id="summary-heading" className="flex items-center gap-2 text-xl font-semibold">
-            <Sparkles aria-hidden="true" className="size-5 text-ai" />
+          <h2 id="summary-heading" className="flex items-center gap-2 text-base font-semibold">
+            <Sparkles aria-hidden="true" className="size-4 text-ai" />
             AI summary
           </h2>
           {!notConfigured && (
-            <Button
-              variant="outline"
-              className="bg-background"
-              onClick={() => void refetch()}
-              disabled={isFetching}
-            >
+            <Button variant="ghost" size="sm" onClick={() => void refetch()} disabled={isFetching}>
               <RefreshCw aria-hidden="true" className={cn(isFetching && 'animate-spin')} />
               Regenerate
             </Button>
@@ -64,7 +59,7 @@ export function ConversationSummary({ ticketId }: { ticketId: number }) {
             <>
               <p
                 className={cn(
-                  'text-lg leading-relaxed break-words whitespace-pre-wrap transition-opacity',
+                  'text-base leading-relaxed break-words whitespace-pre-wrap transition-opacity',
                   isFetching && 'opacity-50',
                 )}
               >

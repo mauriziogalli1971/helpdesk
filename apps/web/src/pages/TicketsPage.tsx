@@ -12,7 +12,7 @@ import {
   type SortingState,
   type Updater,
 } from '@tanstack/react-table';
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, MessagesSquare } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   PAGE_SIZES,
@@ -26,6 +26,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { LoadingStatus } from '@/components/PageSkeleton';
+import { TableFrame } from '@/components/TableFrame';
+import { PriorityIndicator } from '@/components/PriorityIndicator';
+import { UserAvatar } from '@/components/UserAvatar';
 import { TablePagination } from '@/components/TablePagination';
 import { TextLink } from '@/components/TextLink';
 import { TicketFilters } from '@/components/TicketFilters';
@@ -42,7 +45,7 @@ import { useTickets } from '@/hooks/use-tickets';
 import {
   categoryLabel,
   formatDateTime,
-  priorityLabel,
+  formatListTimestamp,
   statusLabel,
   statusVariant,
 } from '@/lib/ticket-labels';
@@ -100,10 +103,12 @@ const columns = columnHelper.columns([
     header: 'From',
     sortDescFirst: false,
     cell: ({ row }) => (
-      <>
-        <div>{row.original.studentName}</div>
-        <div className="text-sm text-muted-foreground">{row.original.studentEmail}</div>
-      </>
+      <div className="max-w-44">
+        <div className="truncate">{row.original.studentName}</div>
+        <div className="truncate text-sm text-muted-foreground" title={row.original.studentEmail}>
+          {row.original.studentEmail}
+        </div>
+      </div>
     ),
   }),
   columnHelper.accessor('status', {
@@ -121,7 +126,7 @@ const columns = columnHelper.columns([
     sortDescFirst: true,
     cell: ({ getValue }) => {
       const priority = getValue();
-      return priority ? priorityLabel[priority] : notSet;
+      return priority ? <PriorityIndicator priority={priority} /> : notSet;
     },
   }),
   columnHelper.accessor('category', {
@@ -136,31 +141,61 @@ const columns = columnHelper.columns([
     id: 'assignee',
     header: 'Assignee',
     sortDescFirst: false,
-    cell: ({ getValue }) => getValue() ?? <span className="text-muted-foreground">Unassigned</span>,
+    cell: ({ getValue }) => {
+      const name = getValue();
+      return name ? (
+        <span className="flex items-center gap-2">
+          <UserAvatar name={name} size="sm" />
+          <span className="truncate">{name}</span>
+        </span>
+      ) : (
+        <span className="text-muted-foreground">Unassigned</span>
+      );
+    },
   }),
   columnHelper.accessor('messageCount', {
-    header: 'Messages',
+    // An icon keeps the column narrow; "Messages" stays its accessible name.
+    header: () => (
+      <>
+        <MessagesSquare aria-hidden="true" />
+        <span className="sr-only">Messages</span>
+      </>
+    ),
     sortDescFirst: true,
     cell: ({ getValue }) => <span className="tabular-nums">{getValue()}</span>,
   }),
   columnHelper.accessor('lastMessageAt', {
     header: 'Last activity',
     sortDescFirst: true,
-    cell: ({ getValue }) => <time dateTime={getValue()}>{formatDateTime(getValue())}</time>,
+    cell: ({ getValue }) => (
+      <time dateTime={getValue()} title={formatDateTime(getValue())} className="tabular-nums">
+        {formatListTimestamp(getValue())}
+      </time>
+    ),
   }),
 ]);
 
-/** Per-column layout: cell classes and the skeleton shown while loading. */
-const layout: Record<TicketSortColumn, { cell?: string; skeleton: string }> = {
+/**
+ * Per-column layout: `column` classes go on the header, body and skeleton cells, `cell` classes on
+ * body cells only; `skeleton` is shown while loading.
+ */
+const layout: Record<TicketSortColumn, { column?: string; cell?: string; skeleton: string }> = {
   id: { skeleton: 'h-4 w-8' },
-  subject: { cell: 'max-w-md truncate', skeleton: 'h-4 w-56' },
+  // Takes whatever width the other columns leave, truncating (full text in the title).
+  subject: { cell: 'w-full max-w-0 min-w-32 truncate', skeleton: 'h-4 w-56' },
   from: { skeleton: 'h-4 w-40' },
   status: { skeleton: 'h-5 w-14 rounded-full' },
   priority: { skeleton: 'h-4 w-14' },
   category: { skeleton: 'h-4 w-28' },
   assignee: { skeleton: 'h-4 w-24' },
-  messageCount: { cell: 'text-right', skeleton: 'ml-auto h-4 w-6' },
-  lastMessageAt: { skeleton: 'h-4 w-36' },
+  // Visually hidden below 2xl so the table fits a 1280px screen; `sr-only` (not `hidden`) keeps
+  // the cells in the accessibility tree, so screen readers still get the count.
+  messageCount: {
+    column: 'max-2xl:sr-only',
+    cell: 'text-right',
+    skeleton: 'ml-auto h-4 w-6',
+  },
+  lastMessageAt: { cell: 'whitespace-nowrap text-muted-foreground', skeleton: 'h-4 w-28' },
 };
 const layoutOf = (columnId: string) => layout[columnId as TicketSortColumn];
 
@@ -185,7 +220,12 @@ function listState(search: string): TicketListLocationState {
 function SubjectLink({ ticket }: { ticket: TicketSummary }) {
   const { search } = useLocation();
   return (
-    <TextLink to={`/tickets/${ticket.id}`} state={listState(search)} className="font-medium">
+    <TextLink
+      to={`/tickets/${ticket.id}`}
+      state={listState(search)}
+      title={ticket.subject}
+      className="font-medium"
+    >
       {ticket.subject}
     </TextLink>
   );
@@ -248,7 +288,7 @@ export function TicketsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-semibold">Tickets</h1>
+      <h1 className="text-3xl font-semibold tracking-tight">Tickets</h1>
       {isPending && <LoadingStatus label="Loading tickets…" />}
       {isPlaceholderData && <LoadingStatus label="Updating tickets…" />}
 
@@ -259,89 +299,97 @@ export function TicketsPage() {
           <AlertDescription>Could not load tickets: {error.message}</AlertDescription>
         </Alert>
       ) : (
-        <Table aria-busy={isPending || isPlaceholderData}>
-          <TableCaption className="sr-only">Tickets</TableCaption>
-          <TableHeader>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => {
-                  const sorted = header.column.getIsSorted();
-                  const right = header.column.id === 'messageCount';
-                  return (
-                    <TableHead
-                      key={header.id}
-                      aria-sort={sorted ? ariaSort[sorted] : 'none'}
-                      className={cn(right && 'text-right')}
-                    >
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className={cn('-mx-2.5', right && 'flex-row-reverse')}
-                        onClick={header.column.getToggleSortingHandler()}
+        <TableFrame>
+          <Table aria-busy={isPending || isPlaceholderData}>
+            <TableCaption className="sr-only">Tickets</TableCaption>
+            <TableHeader>
+              {table.getHeaderGroups().map((headerGroup) => (
+                <TableRow key={headerGroup.id} className="bg-muted/60 hover:bg-muted/60">
+                  {headerGroup.headers.map((header) => {
+                    const sorted = header.column.getIsSorted();
+                    const right = header.column.id === 'messageCount';
+                    return (
+                      <TableHead
+                        key={header.id}
+                        aria-sort={sorted ? ariaSort[sorted] : 'none'}
+                        className={cn(right && 'text-right', layoutOf(header.column.id).column)}
                       >
-                        <table.FlexRender header={header} />
-                        <SortIcon column={header.column} />
-                      </Button>
-                    </TableHead>
-                  );
-                })}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody className={cn(isPlaceholderData && 'opacity-60')}>
-            {isPending ? (
-              Array.from({ length: SKELETON_ROWS }, (_, i) => (
-                <TableRow key={i} aria-hidden="true">
-                  {leafColumns.map((column) => (
-                    <TableCell key={column.id}>
-                      <Skeleton className={layoutOf(column.id).skeleton} />
-                    </TableCell>
-                  ))}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className={cn('-mx-2.5', right && 'flex-row-reverse')}
+                          onClick={header.column.getToggleSortingHandler()}
+                        >
+                          <table.FlexRender header={header} />
+                          <SortIcon column={header.column} />
+                        </Button>
+                      </TableHead>
+                    );
+                  })}
                 </TableRow>
-              ))
-            ) : rows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={leafColumns.length} className="text-muted-foreground">
-                  {total > 0 ? (
-                    <div className="flex items-center gap-3">
-                      This page is empty.
-                      <Button variant="outline" size="sm" onClick={goToFirstPage}>
-                        Go to first page
-                      </Button>
-                    </div>
-                  ) : filtered ? (
-                    <div className="flex items-center gap-3">
-                      No tickets match your filters.
-                      <Button variant="outline" size="sm" onClick={resetFilters}>
-                        Clear filters
-                      </Button>
-                    </div>
-                  ) : (
-                    'No tickets yet — emails sent to the support address appear here.'
-                  )}
-                </TableCell>
-              </TableRow>
-            ) : (
-              rows.map((row) => (
-                <TableRow
-                  key={row.id}
-                  // Mouse convenience only: the subject link is the accessible way in.
-                  className="cursor-pointer"
-                  onClick={(event) => {
-                    if (isRowOpenClick(event))
-                      void navigate(`/tickets/${row.original.id}`, { state: listState(search) });
-                  }}
-                >
-                  {row.getAllCells().map((cell) => (
-                    <TableCell key={cell.id} className={layoutOf(cell.column.id).cell}>
-                      <table.FlexRender cell={cell} />
-                    </TableCell>
-                  ))}
+              ))}
+            </TableHeader>
+            <TableBody className={cn(isPlaceholderData && 'opacity-60')}>
+              {isPending ? (
+                Array.from({ length: SKELETON_ROWS }, (_, i) => (
+                  <TableRow key={i} aria-hidden="true">
+                    {leafColumns.map((column) => (
+                      <TableCell key={column.id} className={layoutOf(column.id).column}>
+                        <Skeleton className={layoutOf(column.id).skeleton} />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              ) : rows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={leafColumns.length} className="text-muted-foreground">
+                    {total > 0 ? (
+                      <div className="flex items-center gap-3">
+                        This page is empty.
+                        <Button variant="outline" size="sm" onClick={goToFirstPage}>
+                          Go to first page
+                        </Button>
+                      </div>
+                    ) : filtered ? (
+                      <div className="flex items-center gap-3">
+                        No tickets match your filters.
+                        <Button variant="outline" size="sm" onClick={resetFilters}>
+                          Clear filters
+                        </Button>
+                      </div>
+                    ) : (
+                      'No tickets yet — emails sent to the support address appear here.'
+                    )}
+                  </TableCell>
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+              ) : (
+                rows.map((row) => (
+                  <TableRow
+                    key={row.id}
+                    // Mouse convenience only: the subject link is the accessible way in.
+                    className="cursor-pointer hover:bg-accent/60"
+                    onClick={(event) => {
+                      if (isRowOpenClick(event))
+                        void navigate(`/tickets/${row.original.id}`, { state: listState(search) });
+                    }}
+                  >
+                    {row.getAllCells().map((cell) => (
+                      <TableCell
+                        key={cell.id}
+                        className={cn(
+                          layoutOf(cell.column.id).column,
+                          layoutOf(cell.column.id).cell,
+                        )}
+                      >
+                        <table.FlexRender cell={cell} />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </TableFrame>
       )}
 
       {data && !isError && (

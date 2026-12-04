@@ -8,6 +8,8 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useDashboardStats } from '@/hooks/use-dashboard';
 import { formatDuration } from '@/lib/format-duration';
+import { cn } from '@/lib/utils';
+import { OldestOpenTickets } from '@/components/OldestOpenTickets';
 
 const numberFormat = new Intl.NumberFormat(undefined, { notation: 'compact' });
 const percentFormat = new Intl.NumberFormat(undefined, {
@@ -20,31 +22,29 @@ interface Tile {
   value: string;
   hint: string;
   ai?: boolean;
+  /** The headline number (open tickets): larger and in the brand colour. */
+  primary?: boolean;
 }
 
 const NONE = '—';
 
 function tiles(stats: DashboardStats): Tile[] {
+  const aiShare =
+    stats.resolvedByAiPercent === null
+      ? 'No tickets yet'
+      : `${percentFormat.format(stats.resolvedByAiPercent / 100)} of all tickets`;
   return [
-    { label: 'Total tickets', value: numberFormat.format(stats.totalTickets), hint: 'All time' },
     {
       label: 'Open tickets',
       value: numberFormat.format(stats.openTickets),
       hint: 'Waiting for an answer',
+      primary: true,
     },
+    { label: 'Total tickets', value: numberFormat.format(stats.totalTickets), hint: 'All time' },
     {
       label: 'Resolved by AI',
       value: numberFormat.format(stats.resolvedByAi),
-      hint: 'Answered from the knowledge base',
-      ai: true,
-    },
-    {
-      label: 'Resolved by AI (share)',
-      value:
-        stats.resolvedByAiPercent === null
-          ? NONE
-          : percentFormat.format(stats.resolvedByAiPercent / 100),
-      hint: 'Of all tickets',
+      hint: aiShare,
       ai: true,
     },
     {
@@ -58,18 +58,25 @@ function tiles(stats: DashboardStats): Tile[] {
   ];
 }
 
-const GRID = 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5';
+const GRID = 'grid gap-4 sm:grid-cols-2 xl:grid-cols-4';
 
 function StatTile({ tile }: { tile: Tile }) {
   return (
-    <Card>
+    <Card className={cn(tile.primary && 'bg-primary/5 ring-primary/25')}>
       <CardContent>
         <dl className="flex flex-col gap-1">
-          <dt className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <dt className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
             {tile.ai && <Sparkles aria-hidden="true" className="size-4 text-ai" />}
             {tile.label}
           </dt>
-          <dd className="text-3xl font-semibold">{tile.value}</dd>
+          <dd
+            className={cn(
+              'font-semibold tracking-tight tabular-nums',
+              tile.primary ? 'text-4xl text-primary' : 'text-3xl',
+            )}
+          >
+            {tile.value}
+          </dd>
           <dd className="text-sm text-muted-foreground">{tile.hint}</dd>
         </dl>
       </CardContent>
@@ -90,12 +97,12 @@ export function DashboardPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-semibold">Dashboard</h1>
+      <h1 className="text-3xl font-semibold tracking-tight">Dashboard</h1>
       {isPending ? (
         <Section busy>
           <LoadingStatus label="Loading dashboard…" />
           <div className={GRID} aria-hidden="true">
-            {Array.from({ length: 5 }, (_, i) => (
+            {Array.from({ length: 4 }, (_, i) => (
               <Skeleton key={i} className="h-32 rounded-xl" />
             ))}
           </div>
@@ -113,7 +120,10 @@ export function DashboardPage() {
           </div>
         </Section>
       )}
-      <TicketsPerDayChart />
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <TicketsPerDayChart />
+        <OldestOpenTickets />
+      </div>
     </div>
   );
 }

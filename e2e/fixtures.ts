@@ -65,6 +65,17 @@ export async function loginAs(
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
 }
 
+/** The sidebar's account menu trigger (avatar, name, email); proves the user is signed in. */
+export function accountMenu(page: Page) {
+  return page.getByRole('button', { name: /^Account menu for / });
+}
+
+/** Signs out through the account menu at the bottom of the sidebar. */
+export async function signOut(page: Page) {
+  await accountMenu(page).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+}
+
 /** Signs in through the API and returns the resulting storage state (cookies). */
 export async function apiStorageState(
   request: APIRequestContext,

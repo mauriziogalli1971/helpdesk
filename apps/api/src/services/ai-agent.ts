@@ -1,3 +1,4 @@
+import { AI_AGENT_EMAIL } from '@ticket/shared';
 import { prisma } from '../db/prisma.js';
 
 /**
@@ -6,8 +7,7 @@ import { prisma } from '../db/prisma.js';
  * (`auth.ts` also rejects it). Created by `npm run db:seed:ai-agent` (and `db:seed`). The
  * `.invalid` TLD is reserved: the address can never receive or send mail.
  */
-export const AI_AGENT_EMAIL = 'ai-agent@ticket-system.invalid';
-export const AI_AGENT_NAME = 'AI';
+export { AI_AGENT_EMAIL, AI_AGENT_NAME } from '@ticket/shared';
 
 /**
  * Id of the AI agent, or null if it doesn't exist or was deleted (tickets then stay

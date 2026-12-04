@@ -6,8 +6,9 @@ import { EyeIcon, EyeOffIcon } from 'lucide-react';
 import { loginSchema, type LoginInput } from '@ticket/shared';
 import { signIn, useSession } from '@/lib/auth-client';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { BrandMark } from '@/components/BrandMark';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -42,11 +43,12 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-muted px-4">
-      <Card className="w-full max-w-sm">
+    <div className="flex min-h-screen flex-col items-center justify-center gap-8 bg-sidebar px-4">
+      <BrandMark />
+      <Card className="w-full max-w-sm shadow-sm">
         <CardHeader>
-          <CardTitle className="text-2xl">AI Tickets</CardTitle>
-          <CardDescription>Sign in to your account</CardDescription>
+          <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
+          <CardDescription>Use the account your admin created for you.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit(onSubmit)} noValidate className="grid gap-4">

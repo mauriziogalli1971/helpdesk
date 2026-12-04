@@ -66,3 +66,11 @@ export interface UpdateUserResponse {
 export interface DeleteUserResponse {
   user: UserSummary;
 }
+
+/**
+ * The "AI" agent's user row (see `apps/api/src/services/ai-agent.ts`): a system user that owns
+ * tickets while the AI auto-resolves them. It can't sign in; the Users page shows it as
+ * "System" without actions. The `.invalid` TLD can never receive or send mail.
+ */
+export const AI_AGENT_EMAIL = 'ai-agent@ticket-system.invalid';
+export const AI_AGENT_NAME = 'AI';

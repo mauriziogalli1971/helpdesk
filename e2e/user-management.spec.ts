@@ -65,9 +65,18 @@ async function createUserViaDialog(
   await expect(dialog).toBeHidden();
 }
 
+/** Opens the "⋯" actions menu of `name`'s row (on the current /users page) and returns it. */
+async function openActions(page: Page, name: string) {
+  await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
 /** Opens the "Edit user" dialog for `name` (on the current /users page) and returns it. */
 async function openEditDialog(page: Page, name: string) {
-  await page.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+  const menu = await openActions(page, name);
+  await menu.getByRole('menuitem', { name: `Edit ${name}`, exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit user' });
   await expect(dialog).toBeVisible();
   return dialog;
@@ -84,7 +93,8 @@ async function chooseRole(page: Page, dialog: Locator, role: 'Admin' | 'Agent') 
 
 /** Soft-deletes `name` through the type-the-name confirmation (on the current /users page). */
 async function deleteUserViaDialog(page: Page, name: string) {
-  await page.getByRole('button', { name: `Delete ${name}`, exact: true }).click();
+  const menu = await openActions(page, name);
+  await menu.getByRole('menuitem', { name: `Delete ${name}`, exact: true }).click();
   const dialog = page.getByRole('alertdialog', { name: 'Delete user' });
   await expect(dialog).toBeVisible();
 
@@ -109,7 +119,8 @@ test.describe('User management (admin happy paths)', () => {
       'Agent',
       /\S/,
       /\S/,
-      'EditDelete',
+      // The icon-only "⋯" actions button.
+      '',
     ]);
     await expectDates(row);
 
@@ -141,15 +152,19 @@ test.describe('User management (admin happy paths)', () => {
     await expect(dialog).toBeHidden();
     await expect(userRow(adminPage, user.email)).toHaveCount(0);
     const row = userRow(adminPage, changed.email);
-    // Now an admin: Edit only, no Delete.
     await expect(row.getByRole('cell')).toHaveText([
       changed.name,
       changed.email,
       'Admin',
       /\S/,
       /\S/,
-      'Edit',
+      '',
     ]);
+    // Now an admin: Edit only, no Delete.
+    const menu = await openActions(adminPage, changed.name);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Edit']);
+    await adminPage.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
     await expectDates(row);
     await expect(row.locator('time').nth(0)).toHaveAttribute('datetime', user.createdAt);
     await expect(row.locator('time').nth(1)).not.toHaveAttribute('datetime', user.updatedAt);

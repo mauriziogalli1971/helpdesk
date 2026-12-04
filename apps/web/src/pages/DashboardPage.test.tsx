@@ -25,6 +25,14 @@ function mockFetch(respond: () => Response | Promise<Response>) {
 
 /** The value shown under a tile's label. */
 const tileValue = (label: string) => screen.getByText(label).nextElementSibling;
+/** The hint under a tile's value. */
+const tileHint = (label: string) => tileValue(label)?.nextElementSibling;
+/** The tile labels, in order. */
+const tileLabels = () =>
+  Array.from(
+    screen.getByRole('region', { name: 'Ticket metrics' }).querySelectorAll('dt'),
+    (dt) => dt.textContent,
+  );
 
 describe('DashboardPage', () => {
   it('shows the tickets-per-day chart below the metrics', () => {
@@ -50,7 +58,7 @@ describe('DashboardPage', () => {
     );
   });
 
-  it('requests the stats and shows the five metrics', async () => {
+  it('requests the stats and shows the four metrics, open tickets first', async () => {
     const fetchMock = mockFetch(() => Response.json({ stats }));
 
     renderWithQueryClient(<DashboardPage />);
@@ -60,12 +68,18 @@ describe('DashboardPage', () => {
     expect(tileValue('Total tickets')).toHaveTextContent('103');
     expect(tileValue('Open tickets')).toHaveTextContent('41');
     expect(tileValue('Resolved by AI')).toHaveTextContent('12');
-    expect(tileValue('Resolved by AI (share)')).toHaveTextContent(/11[.,]7\s?%/);
+    expect(tileHint('Resolved by AI')).toHaveTextContent(/11[.,]7\s?% of all tickets/);
     expect(tileValue('Average resolution time')).toHaveTextContent('2 d 4 h');
+    expect(tileLabels()).toEqual([
+      'Open tickets',
+      'Total tickets',
+      'Resolved by AI',
+      'Average resolution time',
+    ]);
     expect(screen.getByRole('region', { name: 'Ticket metrics' })).not.toHaveAttribute('aria-busy');
   });
 
-  it('shows a dash for the share and the average when there is nothing to measure', async () => {
+  it('shows no share and a dash for the average when there is nothing to measure', async () => {
     mockFetch(() =>
       Response.json({
         stats: {
@@ -81,7 +95,7 @@ describe('DashboardPage', () => {
     renderWithQueryClient(<DashboardPage />);
 
     expect(await screen.findByText('Total tickets')).toBeInTheDocument();
-    expect(tileValue('Resolved by AI (share)')).toHaveTextContent('—');
+    expect(tileHint('Resolved by AI')).toHaveTextContent('No tickets yet');
     expect(tileValue('Average resolution time')).toHaveTextContent('—');
   });
 

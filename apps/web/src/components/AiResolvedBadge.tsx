@@ -3,17 +3,22 @@ import { Badge } from '@/components/ui/badge';
 
 /**
  * Marks a ticket the AI answered from the knowledge base and resolved. `compact` (ticket list)
- * shows just "AI"; the accessible name is always "Resolved by AI".
+ * shows just the sparkles icon; the accessible name is always "Resolved by AI".
  */
 export function AiResolvedBadge({ compact = false }: { compact?: boolean }) {
-  return (
+  return compact ? (
     <Badge
-      className="bg-ai/10 text-ai"
-      aria-label={compact ? 'Resolved by AI' : undefined}
-      title={compact ? 'Resolved by AI' : undefined}
+      className="bg-ai/10 px-1.5 text-ai"
+      role="img"
+      aria-label="Resolved by AI"
+      title="Resolved by AI"
     >
+      <Sparkles aria-hidden="true" />
+    </Badge>
+  ) : (
+    <Badge className="bg-ai/10 text-ai">
       <Sparkles aria-hidden="true" data-icon="inline-start" />
-      {compact ? 'AI' : 'Resolved by AI'}
+      Resolved by AI
     </Badge>
   );
 }

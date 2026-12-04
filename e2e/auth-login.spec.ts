@@ -1,4 +1,4 @@
-import { admin, expect, submitLogin, test } from './fixtures.js';
+import { accountMenu, admin, expect, submitLogin, test } from './fixtures.js';
 
 // Sign-in through the login page against the real Better Auth server: a wrong password is
 // rejected, the admin lands on the dashboard, and the email is matched case-insensitively and
@@ -25,7 +25,7 @@ test.describe('Login page', () => {
 
       await expect(page).toHaveURL('/');
       await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+      await expect(accountMenu(page)).toBeVisible();
       await expect(page.getByText(admin.email.toLowerCase())).toBeVisible();
     });
 
