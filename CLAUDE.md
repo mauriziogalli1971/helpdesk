@@ -140,8 +140,8 @@ Setup (`apps/web` only): the `test` block in `apps/web/vite.config.ts` (jsdom, `
 
 ## Commands
 
-- `npm run dev` — build shared, then run shared (watch), api (:3000) and web (:5173, proxies `/api`)
-- ngrok: Vite allows `*.ngrok-free.dev` (`server.allowedHosts`); to sign in through the tunnel, put its URL in `EXTRA_TRUSTED_ORIGINS` (`apps/api/.env`, comma-separated, added to Better Auth's `trustedOrigins`).
+- `npm run dev` — build shared, then run shared (watch), api (:3000), web (:5173, proxies `/api`) and an ngrok tunnel to :5173 (`npm run tunnel` → `scripts/ngrok.sh`)
+- ngrok: the tunnel uses the first `https://….ngrok-free.dev` entry of `EXTRA_TRUSTED_ORIGINS` (`apps/api/.env`, comma-separated, added to Better Auth's `trustedOrigins`) as its `--url`, so signing in through it works; it only runs while the apps do: it connects once `:5173/` and `:5173/api/health` answer, disconnects after 5 failed checks in a row (2 s apart, so watch restarts don't drop it) and reconnects when they're back, and exits when `npm run dev` stops (signal or parent gone); it's skipped (other processes keep running) when ngrok isn't installed, no such entry exists, or `NGROK=0 npm run dev`. Vite allows `*.ngrok-free.dev` (`server.allowedHosts`).
 - `npm run typecheck` · `npm run lint` · `npm run test -w @ticket/web` (component tests) · `npm run test -w @ticket/api` (API unit tests) · `npm run format` · `npm run build`
 
 Run typecheck and lint after changes, the component tests after web changes, and the API unit tests after API changes.

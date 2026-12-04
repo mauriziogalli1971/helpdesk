@@ -10,7 +10,8 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "npm run build -w @ticket/shared && concurrently -n shared,api,web -c gray,blue,magenta \"npm run dev -w @ticket/shared\" \"npm run dev -w @ticket/api\" \"npm run dev -w @ticket/web\"",
+    "dev": "npm run build -w @ticket/shared && concurrently -n shared,api,web,ngrok -c gray,blue,magenta,green \"npm run dev -w @ticket/shared\" \"npm run dev -w @ticket/api\" \"npm run dev -w @ticket/web\" \"npm run tunnel\"",
+    "tunnel": "bash scripts/ngrok.sh",
     "build": "npm run build -w @ticket/shared && npm run build -w @ticket/api && npm run build -w @ticket/web",
     "typecheck": "npm run build -w @ticket/shared && npm run typecheck --workspaces --if-present && tsc -p e2e/tsconfig.json",
     "lint": "eslint .",
