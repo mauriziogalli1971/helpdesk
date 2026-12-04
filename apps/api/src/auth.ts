@@ -4,6 +4,7 @@ import { APIError } from 'better-auth/api';
 import { ROLES, Role } from '@ticket/shared';
 import { prisma } from './db/prisma.js';
 import { AI_AGENT_EMAIL } from './services/ai-agent.js';
+import { CLIENT_IP_HEADER } from './lib/client-ip.js';
 import { env, isProduction } from './env.js';
 
 // Secret and base URL are read from BETTER_AUTH_SECRET / BETTER_AUTH_URL.
@@ -54,7 +55,13 @@ export const auth = betterAuth({
   // Better Auth turns both checks off by default when NODE_ENV=test, so E2E
   // would never exercise the CSRF / trusted-origin protection production relies
   // on. Keep them on everywhere.
-  advanced: { disableOriginCheck: false, disableCSRFCheck: false },
+  advanced: {
+    disableOriginCheck: false,
+    disableCSRFCheck: false,
+    // Rate limits per real client: Railway's proxy sends it in X-Real-IP (no X-Forwarded-For,
+    // Better Auth's default). Only the proxy can set it: the app isn't reachable directly.
+    ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
+  },
 });
 
 export type AuthSession = typeof auth.$Infer.Session;

@@ -1,5 +1,6 @@
 import express, { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
+import { clientIp } from '../lib/client-ip.js';
 import { env, isProduction } from '../env.js';
 import { postmarkInboundSchema } from '../email/postmark-inbound.js';
 import { requireBasicAuth } from '../middleware/require-basic-auth.js';
@@ -23,7 +24,8 @@ webhooksRouter.use(
     limit: 300,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    // Mirrors Better Auth's limiter: production only. Client IP behind the host's proxy: task 13.5a.
+    // Per client IP behind Railway's proxy (IPv6 per /56). Mirrors Better Auth's limiter: production only.
+    keyGenerator: (req) => ipKeyGenerator(clientIp(req)),
     skip: () => !isProduction,
   }),
 );

@@ -189,12 +189,12 @@ Each task is small enough for a single focused session/commit. Each phase ends w
 
 ## Phase 13 — Deployment
 
-- [ ] 13.1 Express serves the built frontend in production (SPA fallback route)
-- [ ] 13.2 Multi-stage Dockerfile (install → build web/api → slim runtime)
+- [x] 13.1 Express serves the built frontend in production (SPA fallback route)
+- [x] 13.2 Multi-stage Dockerfile (install → build web/api → slim runtime)
 - [ ] 13.3 Add `api` + `web` services to `docker-compose.yml` for full local stack
-- [ ] 13.4 Run `prisma migrate deploy` on container start
+- [x] 13.4 Run `prisma migrate deploy` on container start _(Railway pre-deploy command in `railway.json`, plus the idempotent seed)_
 - [ ] 13.5 Railway project: Postgres with pgvector, app service from Dockerfile, env vars (incl. `SENTRY_DSN`, `SENTRY_ENVIRONMENT=production`, `SENTRY_RELEASE` = git SHA; `VITE_SENTRY_DSN` + `SENTRY_AUTH_TOKEN` as Docker **build** args for the web bundle and its source-map upload; container start = `npm start -w @ticket/api`, which loads `instrument.js`)
-- [ ] 13.5a Configure Better Auth `advanced.ipAddress` for Railway's proxy (rate limiting per real client IP)
+- [x] 13.5a Configure Better Auth `advanced.ipAddress` for Railway's proxy (rate limiting per real client IP)
 - [ ] 13.6 Point Postmark inbound webhook to the production URL
 - [ ] 13.7 GitHub Actions: lint, typecheck, test on PRs
 
