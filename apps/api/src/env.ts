@@ -39,6 +39,12 @@ const envSchema = z
     // Without a key, polish/summary → 503 and classification jobs are skipped (tickets stay unclassified).
     OPENAI_API_KEY: optional(z.string().trim().min(1)),
     OPENAI_MODEL: z.string().trim().min(1).default('gpt-6-luna'),
+    // Sentry (read by instrument.ts, loaded with --import before the app). No DSN → Sentry is off.
+    SENTRY_DSN: optional(z.url()),
+    SENTRY_ENVIRONMENT: optional(z.string().trim().min(1)),
+    SENTRY_RELEASE: optional(z.string().trim().min(1)),
+    // Share of requests traced; defaults to 1 outside production, 0.1 in production.
+    SENTRY_TRACES_SAMPLE_RATE: optional(z.coerce.number().min(0).max(1)),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;

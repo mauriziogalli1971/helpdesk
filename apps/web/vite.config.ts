@@ -3,9 +3,28 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { sentryVitePlugin } from '@sentry/vite-plugin';
+
+// Source maps for readable Sentry stack traces: built hidden (no sourceMappingURL comment),
+// uploaded to Sentry and deleted from dist — only when a SENTRY_AUTH_TOKEN is set at build
+// time (never commit it). Without one the build is unchanged.
+const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN || undefined;
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    sentryAuthToken
+      ? sentryVitePlugin({
+          org: 'maurizio-galli',
+          project: 'ai-ticket-system-frontend',
+          authToken: sentryAuthToken,
+          telemetry: false,
+          sourcemaps: { filesToDeleteAfterUpload: ['dist/**/*.map'] },
+        })
+      : null,
+  ],
+  build: { sourcemap: sentryAuthToken ? 'hidden' : false },
   resolve: {
     alias: {
       '@': path.resolve(import.meta.dirname, './src'),

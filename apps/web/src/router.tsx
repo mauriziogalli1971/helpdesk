@@ -1,4 +1,5 @@
 import { createBrowserRouter } from 'react-router';
+import * as Sentry from '@sentry/react';
 import { RootLayout } from './layouts/RootLayout';
 import { DashboardPage } from './pages/DashboardPage';
 import { TicketsPage } from './pages/TicketsPage';
@@ -8,11 +9,17 @@ import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { RequireAuth } from './components/RequireAuth';
 import { RequireAdmin } from './components/RequireRole';
+import { RouteErrorBoundary } from './components/RouteErrorBoundary';
 
-export const router = createBrowserRouter([
-  { path: '/login', Component: LoginPage },
+// Sentry names navigation spans after the route patterns (`/tickets/:ticketId`); a plain
+// createBrowserRouter when Sentry is off.
+const sentryCreateBrowserRouter = Sentry.wrapCreateBrowserRouter(createBrowserRouter);
+
+export const router = sentryCreateBrowserRouter([
+  { path: '/login', Component: LoginPage, ErrorBoundary: RouteErrorBoundary },
   {
     Component: RequireAuth,
+    ErrorBoundary: RouteErrorBoundary,
     children: [
       {
         path: '/',
@@ -29,5 +36,5 @@ export const router = createBrowserRouter([
       },
     ],
   },
-  { path: '*', Component: NotFoundPage },
+  { path: '*', Component: NotFoundPage, ErrorBoundary: RouteErrorBoundary },
 ]);

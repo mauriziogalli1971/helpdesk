@@ -49,6 +49,8 @@ export default defineConfig({
         POSTMARK_WEBHOOK_PASSWORD,
         // Never call OpenAI from E2E (even with a key in the shell): polishing answers 503.
         OPENAI_API_KEY: '',
+        // Never report E2E errors to Sentry.
+        SENTRY_DSN: '',
         SEED_ADMIN_EMAIL: requireEnv('SEED_ADMIN_EMAIL'),
         SEED_ADMIN_PASSWORD: requireEnv('SEED_ADMIN_PASSWORD'),
         SEED_AGENT_EMAIL: requireEnv('SEED_AGENT_EMAIL'),
@@ -61,7 +63,8 @@ export default defineConfig({
       name: 'web',
       command: `npm run dev -w @ticket/web -- --port ${WEB_PORT} --strictPort`,
       url: WEB_URL,
-      env: { API_PROXY_TARGET: API_URL },
+      // No Sentry from E2E: process env overrides apps/web/.env.local.
+      env: { API_PROXY_TARGET: API_URL, VITE_SENTRY_DSN: '' },
       reuseExistingServer: false,
       timeout: 60_000,
     },

@@ -1,4 +1,5 @@
-import { PgBoss } from 'pg-boss';
+import * as Sentry from '@sentry/node';
+import { PgBoss, type Job } from 'pg-boss';
 import { autoResolveTicketJob } from '../ai/auto-resolve-ticket.js';
 import { classifyTicketJob } from '../ai/classify-ticket.js';
 import { env } from '../env.js';
@@ -30,6 +31,29 @@ const TICKET_QUEUE_OPTIONS = {
 
 let boss: PgBoss | undefined;
 
+/**
+ * Runs a ticket job, reporting a failure to Sentry before rethrowing it (pg-boss catches it to
+ * retry, so Sentry would never see it otherwise). Tags only ids and counters, never the payload.
+ */
+async function runTicketJob(
+  job: Job<{ ticketId: number }>,
+  handler: (job: Job<{ ticketId: number }>) => Promise<void>,
+): Promise<void> {
+  try {
+    await handler(job);
+  } catch (err) {
+    Sentry.captureException(err, {
+      tags: {
+        queue: job.name,
+        ticketId: job.data.ticketId,
+        retryCount: job.retryCount,
+        lastAttempt: job.retryCount >= TICKET_QUEUE_OPTIONS.retryLimit,
+      },
+    });
+    throw err;
+  }
+}
+
 function getBoss(): PgBoss {
   if (!boss) {
     boss = new PgBoss({ connectionString: env.DATABASE_URL });
@@ -46,7 +70,7 @@ export async function startJobs(): Promise<void> {
 
   await queue.createQueue(JOBS.classifyTicket, TICKET_QUEUE_OPTIONS);
   await queue.work<JobPayloads[typeof JOBS.classifyTicket]>(JOBS.classifyTicket, async ([job]) => {
-    if (job) await classifyTicketJob(job.data.ticketId);
+    if (job) await runTicketJob(job, (j) => classifyTicketJob(j.data.ticketId));
   });
 
   await queue.createQueue(JOBS.autoResolveTicket, TICKET_QUEUE_OPTIONS);
@@ -54,9 +78,11 @@ export async function startJobs(): Promise<void> {
     JOBS.autoResolveTicket,
     async ([job]) => {
       if (!job) return;
-      await autoResolveTicketJob(job.data.ticketId, {
-        lastAttempt: job.retryCount >= TICKET_QUEUE_OPTIONS.retryLimit,
-      });
+      await runTicketJob(job, (j) =>
+        autoResolveTicketJob(j.data.ticketId, {
+          lastAttempt: j.retryCount >= TICKET_QUEUE_OPTIONS.retryLimit,
+        }),
+      );
     },
   );
   logger.info('Job workers started');
