@@ -21,7 +21,19 @@ https://<POSTMARK_WEBHOOK_USER>:<POSTMARK_WEBHOOK_PASSWORD>@<your-host>/api/webh
 - The credentials must match `POSTMARK_WEBHOOK_USER` / `POSTMARK_WEBHOOK_PASSWORD` in the API env. The password must be at least 16 characters; generate one with `openssl rand -hex 24`.
 - Use **https** in production: the credentials travel in the `Authorization` header.
 - Postmark retries any non-200 response (10 times, from 1 minute to 6 hours). The endpoint is idempotent, so retries never create duplicates.
-- Postmark's **Check** button sends a sample payload. It should answer 200 with `{"result":"created",…}`.
+- Postmark's **Check** button sends a sample payload. It should answer 200 with `{"result":"created",…}`. In production that creates a real ticket from a fake sender, so a real email to the support address is the cleaner test.
+
+### Troubleshooting a 401
+
+The credentials are compared byte for byte: no trimming, no URL-decoding. Test them without Postmark (an empty payload creates nothing):
+
+```bash
+curl -i -u 'USER:PASSWORD' -H 'Content-Type: application/json' -d '{}' \
+  https://<your-host>/api/webhooks/postmark
+```
+
+- **400** (invalid payload): the credentials are right; the webhook URL in Postmark is wrong. Special characters in the password (`@ : / # ? %`) break the URL or arrive still encoded, so use a hex password (`openssl rand -hex 24`).
+- **401**: the API's env values differ from what you typed — look for stray quotes, spaces or newlines (on Railway: the raw editor of the app service's variables) and remember a changed variable only applies after the redeploy.
 
 ## 3. Local testing
 
