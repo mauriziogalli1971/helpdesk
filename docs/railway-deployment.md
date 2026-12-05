@@ -5,9 +5,12 @@ the web app, and in production Express serves the built SPA next to `/api` — o
 session cookie and Better Auth's trusted origin need no CORS setup. A second service is the
 Postgres database. Background jobs (pg-boss) run inside the app process, on the same database.
 
-`railway.json` (config as code) sets:
+The service is configured in the Railway dashboard (step 3 below). There is no `railway.json`:
+Railway's config as code is deprecated — new services ignore the file (existing ones stop
+reading it on 2027-01-01) — and its replacement, infrastructure as code (`.railway/railway.ts`,
+applied with `railway config apply`), is more than one service needs.
 
-- **Build**: the `Dockerfile`.
+- **Build**: the `Dockerfile` at the repo root (Railway detects it; no setting needed).
 - **Pre-deploy**: `prisma migrate deploy`, then the seed (`npm run db:seed -w @ticket/api`), in the
   built image with the service's variables. A failure stops the deploy before the new version
   takes traffic. The seed is idempotent: the first deploy creates the admin from
@@ -18,8 +21,8 @@ Postgres database. Background jobs (pg-boss) run inside the app process, on the 
 
 ## 1. Project and database
 
-1. New project → **Deploy from GitHub repo** → this repository. Railway finds `railway.json` and
-   builds the `Dockerfile`. The first build will fail its pre-deploy until the variables exist.
+1. New project → **Deploy from GitHub repo** → this repository. Railway builds the `Dockerfile`.
+   The first deploy crashes until the variables (step 2) exist.
 2. Add the database: **+ Create → Template → pgvector** (Postgres with the `vector` extension).
    The app doesn't use pgvector yet, but the knowledge-base RAG (task 2.8) will, and moving data to
    another database later is harder than starting on it. Name the service `Postgres` (the
@@ -36,7 +39,7 @@ Use Railway reference variables (`${{ … }}`) so nothing is hard-coded.
 | `DATABASE_URL`                             | `${{Postgres.DATABASE_URL}}`           | required (private network)                                                            |
 | `BETTER_AUTH_SECRET`                       | `openssl rand -base64 32`              | required                                                                              |
 | `BETTER_AUTH_URL`                          | `https://${{RAILWAY_PUBLIC_DOMAIN}}`   | required, https                                                                       |
-| `WEB_ORIGIN`                               | `https://${{RAILWAY_PUBLIC_DOMAIN}}`   | required, https (same origin)                                                         |
+| `WEB_ORIGIN`                               | `https://${{RAILWAY_PUBLIC_DOMAIN}}`   | required, https (same origin) — add it, the default is localhost                      |
 | `POSTMARK_WEBHOOK_USER`                    | e.g. `postmark`                        | required                                                                              |
 | `POSTMARK_WEBHOOK_PASSWORD`                | `openssl rand -hex 24` (≥ 16 chars)    | required                                                                              |
 | `POSTMARK_SERVER_TOKEN`                    | Postmark server API token              | required in production                                                                |
@@ -52,8 +55,10 @@ Use Railway reference variables (`${{ … }}`) so nothing is hard-coded.
 | `VITE_SENTRY_DSN`                          | frontend project DSN                   | optional, **build time** (baked into the bundle)                                      |
 | `SENTRY_AUTH_TOKEN`                        | Sentry auth token (`project:releases`) | optional, **build time** (uploads web source maps)                                    |
 
-Not needed: `NODE_ENV` (the image sets `production`), `PORT` (Railway injects it),
-`EXTRA_TRUSTED_ORIGINS` (dev ngrok only). Don't set `SEED_AGENT_*` in production.
+Not needed: `PORT` (Railway injects it), `EXTRA_TRUSTED_ORIGINS` (dev ngrok only). Don't set
+`SEED_AGENT_*` in production. **Don't set `NODE_ENV`**: the image sets `production`, and a service
+variable overrides it — with `development` the app skips the production checks and crashes at
+startup looking for `pino-pretty` (a dev dependency, pruned from the image).
 
 Build-time variables reach the Dockerfile build only because it declares them with `ARG`; they
 stay in the build stage, which isn't part of the shipped image. Changing one needs a redeploy
@@ -62,17 +67,28 @@ stay in the build stage, which isn't part of the shipped image. Changing one nee
 Optionally, delete `SEED_ADMIN_PASSWORD` after the first successful deploy and change the
 admin's password in the app — the seed never overwrites an existing password, but it needs both
 `SEED_ADMIN_*` variables to run, so then also replace the pre-deploy command with
-`npm run db:deploy -w @ticket/api && npm run db:seed:ai-agent -w @ticket/api` in the service
-settings.
+`npm run db:deploy -w @ticket/api && npm run db:seed:ai-agent -w @ticket/api` (step 3).
 
-## 3. Deploy and check
+## 3. Service settings (app service → Settings → Deploy)
+
+| Setting            | Value                                                                |
+| ------------------ | -------------------------------------------------------------------- |
+| Pre-deploy Command | `npm run db:deploy -w @ticket/api && npm run db:seed -w @ticket/api` |
+| Healthcheck Path   | `/api/health`                                                        |
+| Restart Policy     | On Failure                                                           |
+
+Leave **Root Directory** empty (the repo root, where the `Dockerfile` is). Without the pre-deploy
+command the app still starts — pg-boss creates its own `pgboss` schema — but the app's tables and
+the admin are never created, so sign-in fails.
+
+## 4. Deploy and check
 
 1. Deploy (a push to the connected branch, or **Deploy** in the dashboard). The deploy logs show
-   the migrations and `Created admin …` on the first run.
+   the migrations and `Created admin …` (first run) before `API listening`.
 2. `https://<domain>/api/health` → `{"status":"ok","database":"up",…}`.
 3. Open `https://<domain>`, sign in as the seeded admin, create the agents on the Users page.
 
-## 4. Email
+## 5. Email
 
 Point the Postmark inbound webhook at the production URL (see `postmark-setup.md`):
 
@@ -82,8 +98,8 @@ https://<POSTMARK_WEBHOOK_USER>:<POSTMARK_WEBHOOK_PASSWORD>@<domain>/api/webhook
 
 ## Notes
 
-- **Client IPs**: Railway's edge proxy sends the client's address in `X-Real-IP` (it doesn't
-  add `X-Forwarded-For`). Better Auth (`advanced.ipAddress`) and the webhook's
+- **Client IPs**: Railway's edge proxy sends the client's address in `X-Real-IP`
+  (`X-Forwarded-For` also arrives, but with the edge hops appended). Better Auth (`advanced.ipAddress`) and the webhook's
   `express-rate-limit` read it (`apps/api/src/lib/client-ip.ts`), so rate limits apply per client.
   The rate-limit stores are in memory: per replica and reset on deploy — keep one replica.
 - **Shutdown**: the container runs `node` directly, so Railway's `SIGTERM` reaches the app: it
