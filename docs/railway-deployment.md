@@ -67,15 +67,19 @@ stay in the build stage, which isn't part of the shipped image. Changing one nee
 Optionally, delete `SEED_ADMIN_PASSWORD` after the first successful deploy and change the
 admin's password in the app — the seed never overwrites an existing password, but it needs both
 `SEED_ADMIN_*` variables to run, so then also replace the pre-deploy command with
-`npm run db:deploy -w @ticket/api && npm run db:seed:ai-agent -w @ticket/api` (step 3).
+`sh -c "npm run db:deploy -w @ticket/api && npm run db:seed:ai-agent -w @ticket/api"` (step 3).
 
 ## 3. Service settings (app service → Settings → Deploy)
 
-| Setting            | Value                                                                |
-| ------------------ | -------------------------------------------------------------------- |
-| Pre-deploy Command | `npm run db:deploy -w @ticket/api && npm run db:seed -w @ticket/api` |
-| Healthcheck Path   | `/api/health`                                                        |
-| Restart Policy     | On Failure                                                           |
+| Setting            | Value                               |
+| ------------------ | ----------------------------------- |
+| Pre-deploy Command | `npm run db:release -w @ticket/api` |
+| Healthcheck Path   | `/api/health`                       |
+| Restart Policy     | On Failure                          |
+
+`db:release` = `prisma migrate deploy && prisma db seed`, one command: Railway doesn't run the
+pre-deploy command through a shell, so `a && b` typed in the field only runs `a` (the migrations
+apply, the seed never starts, sign-in says "User not found"). Wrap anything with `&&` in `sh -c "…"`.
 
 Leave **Root Directory** empty (the repo root, where the `Dockerfile` is). Without the pre-deploy
 command the app still starts — pg-boss creates its own `pgboss` schema — but the app's tables and
@@ -107,4 +111,4 @@ https://<POSTMARK_WEBHOOK_USER>:<POSTMARK_WEBHOOK_PASSWORD>@<domain>/api/webhook
 - **Local image test**: `docker build -t helpdesk .`, then `docker run --env-file <file> -p 3100:3000
 helpdesk` with production-shaped variables (https URLs, a Postmark token; `DATABASE_URL` with
   `host.docker.internal` for a database on your machine). The pre-deploy command can be run with
-  `docker run --rm --env-file <file> helpdesk sh -c 'npm run db:deploy -w @ticket/api && npm run db:seed -w @ticket/api'`.
+  `docker run --rm --env-file <file> helpdesk npm run db:release -w @ticket/api`.
