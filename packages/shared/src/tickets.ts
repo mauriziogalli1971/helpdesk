@@ -13,7 +13,8 @@ export interface TicketSummary {
   priority: Priority | null;
   studentName: string;
   studentEmail: string;
-  assignee: { id: string; name: string } | null;
+  /** `isAi` is set only for the system "AI" agent (never deleted, not in the assignee list). */
+  assignee: { id: string; name: string; isAi?: true } | null;
   messageCount: number;
   /** ISO 8601 timestamp. */
   createdAt: string;
