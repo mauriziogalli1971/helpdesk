@@ -54,11 +54,12 @@ export function AssigneeSelect({
   // Keep the current assignee selectable as a value even when they aren't in the list:
   // still loading, or deleted since the ticket was assigned.
   if (current && !items.some((item) => item.value === current.id)) {
-    const deleted = assignees.isSuccess;
+    // The AI agent isn't in the list on purpose (it can't be picked) but is never deleted.
+    const deleted = assignees.isSuccess && !current.isAi;
     items.push({
       value: current.id,
       label: deleted ? `${current.name} (deleted)` : current.name,
-      disabled: deleted,
+      disabled: assignees.isSuccess,
     });
   }
 

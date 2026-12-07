@@ -380,6 +380,14 @@ describe('TicketDetailPage assignee', () => {
     expect(assigneeSelect()).toHaveTextContent('Agent Smith');
   });
 
+  it('shows the AI agent as a plain assignee, not "(deleted)"', async () => {
+    serveTicket({ ...ticket, assignee: { id: 'u-ai', name: 'AI', isAi: true } });
+    renderPage();
+
+    await waitFor(() => expect(assigneeSelect()).toHaveTextContent('AI'));
+    expect(assigneeSelect()).not.toHaveTextContent('(deleted)');
+  });
+
   it('marks a since-deleted assignee and keeps them as the value', async () => {
     serveTicket({ ...ticket, assignee: { id: 'u-gone', name: 'Old Agent' } });
     renderPage();

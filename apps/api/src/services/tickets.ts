@@ -124,7 +124,7 @@ const SUMMARY_SELECT = {
   createdAt: true,
   lastMessageAt: true,
   aiResolution: true,
-  assignee: { select: { id: true, name: true } },
+  assignee: { select: { id: true, name: true, email: true } },
   _count: { select: { messages: true } },
 } satisfies Prisma.TicketSelect;
 
@@ -139,7 +139,11 @@ function toTicketSummary(t: SummaryRow): TicketSummary {
     priority: t.priority as Priority | null,
     studentName: t.studentName,
     studentEmail: t.studentEmail,
-    assignee: t.assignee,
+    assignee: t.assignee && {
+      id: t.assignee.id,
+      name: t.assignee.name,
+      ...(t.assignee.email === AI_AGENT_EMAIL ? { isAi: true as const } : {}),
+    },
     messageCount: t._count.messages,
     createdAt: t.createdAt.toISOString(),
     lastMessageAt: t.lastMessageAt.toISOString(),
