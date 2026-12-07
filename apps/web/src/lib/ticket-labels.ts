@@ -22,9 +22,10 @@ export const categoryLabel: Record<Category, string> = {
  * Badge variant per status: open in the brand teal (the normal working state, not an alarm —
  * red is kept for high priority), resolved green, closed recedes.
  */
+// Open tickets need action, so they stand out (solid teal); resolved ones fade back.
 export const statusVariant = {
-  [TicketStatus.Open]: 'primary-outline',
-  [TicketStatus.Resolved]: 'success',
+  [TicketStatus.Open]: 'default',
+  [TicketStatus.Resolved]: 'secondary',
   [TicketStatus.Closed]: 'outline',
 } as const satisfies Record<TicketStatus, string>;
 
